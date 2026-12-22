@@ -1,0 +1,106 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fff;
+  --text: #16201c;
+  --muted: #5b6963;
+  --line: #d5ddd9;
+  --control: #7d8b85;
+  --hover: #eff4f1;
+  --accent: #0b6b4d;
+  --accent-hover: #085540;
+  --on-accent: #fff;
+  --warn: #7a4a00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #171c1a;
+    --text: #e8eeeb;
+    --muted: #9daba5;
+    --line: #323b37;
+    --control: #75837d;
+    --hover: #222a26;
+    --accent: #5fcfa4;
+    --accent-hover: #7bdcb6;
+    --on-accent: #06281c;
+    --warn: #f0be6e;
+  }
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+body {
+  width: 320px;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 system-ui, sans-serif;
+}
+main { padding: 16px; }
+
+h1, #message-title { font-size: 16px; font-weight: 600; line-height: 1.35; }
+h1 {
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+#summary, #message-text, .field, legend, output { color: var(--muted); font-size: 13px; }
+#summary { margin-top: 2px; font-variant-numeric: tabular-nums; }
+#message-text { margin-top: 4px; }
+#message-text:empty { display: none; }
+#message-action { margin-top: 14px; }
+#replying { margin-top: 8px; color: var(--warn); font-size: 13px; }
+
+.field { display: block; margin: 16px 0 4px; }
+.name {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--control);
+  border-radius: 6px;
+}
+.name:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.name input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 0 0 10px;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.name span { padding: 0 10px 0 4px; color: var(--muted); }
+
+fieldset { margin-top: 16px; padding: 0; border: 0; }
+legend { padding: 0 0 2px; }
+fieldset label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+fieldset label:hover { background: var(--hover); }
+fieldset label:has(:disabled) { color: var(--muted); background: none; cursor: default; }
+fieldset input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+output { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+.actions { display: flex; gap: 8px; margin-top: 14px; }
+button { font: inherit; cursor: pointer; }
+.primary, .secondary {
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.primary { flex: 1; background: var(--accent); color: var(--on-accent); }
+.primary:hover { background: var(--accent-hover); }
+.secondary { background: none; border-color: var(--control); color: inherit; }
+.secondary:hover { background: var(--hover); }
+.link { padding: 0; border: 0; background: none; color: inherit; text-decoration: underline; }
+button:focus-visible, fieldset input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#status { min-height: 19px; margin-top: 8px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
