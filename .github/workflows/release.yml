@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify tag matches manifest.json and package.json
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          tag = os.environ["TAG_NAME"]
+          expected = tag[1:] if tag.startswith("v") else tag
+
+          with open("manifest.json", encoding="utf-8") as f:
+              manifest_ver = json.load(f).get("version")
+          with open("package.json", encoding="utf-8") as f:
+              pkg_ver = json.load(f).get("version")
+
+          if manifest_ver != expected or pkg_ver != expected:
+              print(
+                  f"Version mismatch for tag {tag}: "
+                  f"manifest.json={manifest_ver!r}, package.json={pkg_ver!r}",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print(f"Verified version {expected}")
+          PY
+
+      - name: Run tests
+        run: npm test
+
+      - name: Extract release notes and package extension ZIP
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, zipfile
+
+          tag = os.environ["TAG_NAME"]
+          version = tag[1:] if tag.startswith("v") else tag
+
+          # Package only runtime Chrome extension files (exclude dev/docs/CI directories).
+          zip_path = f"/tmp/claude-to-md-{tag}.zip"
+          excluded_roots = {"tests"}
+          excluded_files = {"package.json", "package-lock.json", "README.md", "README.ar.md", "CHANGELOG.md"}
+
+          with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+              for path in sorted(pathlib.Path(".").rglob("*")):
+                  if not path.is_file():
+                      continue
+                  if any(part.startswith(".") for part in path.parts):
+                      continue
+                  if path.parts[0] in excluded_roots or path.name in excluded_files:
+                      continue
+                  zf.write(path, path.as_posix())
+
+          # Verify archive integrity and presence of manifest.json at archive root.
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              bad = zf.testzip()
+              assert bad is None, f"Corrupt archive entry: {bad}"
+              names = zf.namelist()
+              assert "manifest.json" in names, "manifest.json missing from archive"
+              print(f"Built {zip_path} with {len(names)} files")
+
+          # Extract matching section from CHANGELOG.md if present.
+          notes_path = pathlib.Path("/tmp/release-notes.md")
+          if pathlib.Path("CHANGELOG.md").is_file():
+              text = pathlib.Path("CHANGELOG.md").read_text(encoding="utf-8")
+              pattern = rf"^## \[{re.escape(version)}\][^\n]*\n([\s\S]*?)(?=^## \[|\Z)"
+              match = re.search(pattern, text, re.MULTILINE)
+              if match and match.group(1).strip():
+                  notes_path.write_text(match.group(1).strip() + "\n", encoding="utf-8")
+                  print(f"Extracted changelog notes for {version}")
+          PY
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          ARGS=("$TAG_NAME" "/tmp/claude-to-md-${TAG_NAME}.zip" --title "$TAG_NAME" --verify-tag)
+          if [[ "$TAG_NAME" == *-* ]]; then
+            ARGS+=(--prerelease)
+          fi
+          if [[ -s /tmp/release-notes.md ]]; then
+            ARGS+=(--notes-file /tmp/release-notes.md)
+          else
+            ARGS+=(--generate-notes)
+          fi
+          gh release create "${ARGS[@]}"
