@@ -3,39 +3,59 @@
 // because the page only keeps the messages near the scroll position loaded.
 //
 // These are claude.ai's internal endpoints. If Anthropic changes them, this file
-// (where the data comes from) and converter.js (its shape) are what to update.
+// (and claude-client.js) plus converter.js (its shape) are what to update.
 (async () => {
-  const fail = (code, status) => ({ ok: false, code, status });
+  const fail = (code, status, extra = {}) => ({ ok: false, code, status, ...extra });
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const projectMatch = location.pathname.match(/^\/project\/([0-9a-f-]{36})(?:\/|$)/i);
+  if (projectMatch) return fail('no-chat', undefined, { page: 'project', projectId: projectMatch[1] });
 
   const match = location.pathname.match(/^\/(chat|share)\/([0-9a-f-]{36})(?:\/|$)/i);
-  if (!match) return fail('no-chat');
+  if (!match) return fail('no-chat', undefined, { page: 'library' });
   const [, kind, id] = match;
 
-  // Reads the whole answer here, so a connection that drops halfway is reported as that.
+  // Reads the whole answer with brief backoff on transient 429/5xx responses.
   const get = async (path) => {
-    try {
-      const res = await fetch(path, {
-        credentials: 'include',
-        headers: { accept: 'application/json' },
-        cache: 'no-store',
-        signal: AbortSignal.timeout(60_000),
-      });
-      return { ok: res.ok, status: res.status, text: res.ok ? await res.text() : '' };
-    } catch {
-      throw fail('network');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let res;
+      try {
+        res = await fetch(path, {
+          credentials: 'include',
+          headers: { accept: 'application/json' },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(60_000),
+        });
+      } catch {
+        if (attempt === 1) throw fail('network');
+        await sleep(500);
+        continue;
+      }
+      if (res.ok) return { ok: true, status: res.status, text: await res.text() };
+      if ((res.status === 429 || res.status >= 500) && attempt === 0) {
+        const retrySec = Number(res.headers.get('retry-after'));
+        const waitMs = Number.isFinite(retrySec) && retrySec > 0 ? Math.min(retrySec * 1000, 4000) : 900;
+        await sleep(waitMs);
+        continue;
+      }
+      return { ok: false, status: res.status, text: '' };
     }
+    return { ok: false, status: 500, text: '' };
   };
 
   const query = 'rendering_mode=messages&render_all_tools=true';
 
-  const succeed = (res) => {
-    // Chrome refuses to pass more than 64 MB from the page to the popup.
-    if (new TextEncoder().encode(res.text).length > 60e6) return fail('too-big');
+  const succeed = (res, orgId = null) => {
+    // Stay well below Chrome's 64 MiB Mojo IPC limit across JSON + structured clone.
+    if (new Blob([res.text]).size > 50e6) return fail('too-big');
     const chat = JSON.parse(res.text);
     if (!Array.isArray(chat?.chat_messages)) return fail('unexpected');
     return {
       ok: true,
       chat,
+      kind,
+      id,
+      orgId,
       url: `${location.origin}/${kind}/${id}`,
       replying: Boolean(document.querySelector('[data-is-streaming="true"]')),
     };
@@ -56,26 +76,26 @@
       const res = await get(
         `/api/organizations/${org}/chat_conversations/${id}?tree=True&${query}`
       );
-      if (res.ok) return res;
+      if (res.ok) return { res, org };
       status = res.status;
-      // Rate limits and server errors would be the same for every organization.
       if (status === 429 || status >= 500) throw fail('http', status);
       return null;
     };
 
     const cookie = document.cookie.match(/(?:^|;\s*)lastActiveOrg=([^;]+)/);
-    let res = await tryOrg(cookie?.[1]);
-    if (!res) {
+    let hit = await tryOrg(cookie?.[1]);
+    if (!hit) {
       const list = await get('/api/organizations');
       if (!list.ok) return fail('http', list.status);
-      for (const org of JSON.parse(list.text)) {
-        res = await tryOrg(org?.uuid);
-        if (res) break;
+      const orgs = JSON.parse(list.text);
+      if (!Array.isArray(orgs)) return fail('unexpected');
+      for (const org of orgs) {
+        hit = await tryOrg(org?.uuid);
+        if (hit) break;
       }
     }
-    return res ? succeed(res) : fail('http', status);
+    return hit ? succeed(hit.res, hit.org) : fail('http', status);
   } catch (error) {
-    // Anything we didn't raise ourselves means the data wasn't what we expect.
     return error?.ok === false ? error : fail('unexpected');
   }
 })();

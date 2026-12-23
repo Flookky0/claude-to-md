@@ -1,44 +1,81 @@
+<div align="center">
+
+<img src="icons/128.png" alt="Claude Chat to Markdown icon" width="84" height="84">
+
 # Claude Chat to Markdown
 
-A Chrome extension that saves the Claude chat you have open as a Markdown (`.md`) file, or copies it to the clipboard.
+**Save your Claude chats, projects, and artifacts as clean Markdown (`.md`) or `.zip` files — in one click.**
+
+**English** · [العربية](README.ar.md)
+
+`Chrome Extension (Manifest V3)` · `Chrome 105+` · `Zero Dependencies` · [MIT License](LICENSE)
+
+</div>
+
+---
 
 ## Install
 
-1. On this page, click **Code → Download ZIP** and unzip it somewhere permanent.
-2. Open `chrome://extensions` and turn on **Developer mode**.
-3. Click **Load unpacked** and choose the unzipped folder that contains `manifest.json`.
+1. Click **Code → Download ZIP** (or clone this repository) and unzip it into a permanent folder.
+2. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
+3. Click **Load unpacked** and select the folder containing `manifest.json`.
 
-## Use
+---
 
-Open a chat on claude.ai, click the extension's icon, then choose **Download** or **Copy**.
+## How It Works
 
-You can include or leave out:
+### 1. Quick Export (Popup)
+Open any chat or shared link (`claude.ai/share/…`) on **claude.ai**, click the extension icon, and choose **Download** or **Copy**.
 
-- artifacts and files Claude made (in their final version)
-- text from attachments
-- Claude's thinking
-- tool calls and results
-- message times
-- the chat's link, model and dates
+You can choose what to include in your file:
+- **Artifacts & created files** — saved in their final edited version, either inside the `.md` file or extracted as separate files in a `.zip`
+- **Attachment text** — extracted text from uploaded files and pasted snippets (images are listed by name)
+- **Claude’s thinking** — reasoning blocks and summaries
+- **Tool calls & results** — web searches, code/analysis runs, bash commands, and file reads
+- **Alternative branches** — edited prompts and retried responses alongside the active conversation
+- **Timestamps, frontmatter & table of contents** — chat link, model, project name, dates, and optional tags
 
-If you edited or retried a message, the export follows the version currently showing. Shared chats (`claude.ai/share/…`) work too.
+### 2. Export Studio
+Click **Studio** in the popup (or click the extension icon while browsing `/recents` or a `/project/…` page) to open the full-page workspace:
+- **Preview & Select**: Inspect formatted Markdown or raw source, switch between edited branches, pick individual messages, customize speaker labels or presets (**Standard**, **Obsidian**, **Minimal**, **LLM Context**), and save individual artifacts.
+- **Batch & Project Export**: Filter your Claude history by project, date, search, or starred status and export multiple chats at once as a clean `.zip` archive (with optional `_index.md` catalog) or one merged `.md` file.
+- **Offline JSON Import**: Drag and drop Claude’s official `conversations.json` export into Studio to convert chats completely offline.
 
-## Privacy
+---
 
-The extension only has access to claude.ai and only reads a chat when you click its icon. Your chats are not sent anywhere else.
+## Privacy & Security
+
+- **Minimal permissions**: Only requests access to `https://claude.ai/*` and on-demand script injection.
+- **100% local**: Runs only when you click the icon or export in Studio. Nothing is uploaded or shared externally.
+- **Safe output**: Automatically closes unclosed code blocks and neutralizes raw HTML, unsafe links, tracking images, and invalid filenames before saving.
+
+---
 
 ## Limits
 
-- Incognito chats can't be exported, because Claude doesn't save them.
-- Images are listed by name only.
-- It uses claude.ai's internal, undocumented API, so a change on their side can break it until it's updated.
+- **Incognito chats** cannot be exported because Claude does not save them.
+- **Images** are noted by filename (image binaries are not embedded inside Markdown).
+- **Live fetching** uses claude.ai’s internal endpoints, so site updates can affect live reading until updated (offline `conversations.json` import works independently).
 
-## Files
+---
 
-| File | What it does |
+## Project Structure & Testing
+
+| File | Purpose |
 |---|---|
-| `read-chat.js` | Fetches the open chat from claude.ai |
-| `converter.js` | Turns the chat into Markdown |
-| `popup.html`, `popup.css`, `popup.js` | The popup |
+| `read-chat.js`, `claude-client.js` | Reads open chats, projects, and conversation history from `claude.ai` |
+| `converter.js` | Converts chats, artifacts, tools, and branches into sanitized Markdown |
+| `zip.js` | Built-in `.zip` archive creator |
+| `markdown-render.js` | Safe Markdown preview renderer for Studio |
+| `popup.*`, `studio.*`, `ui-shared.js` | Popup and full-tab Studio interfaces |
+| `tests/` | Automated unit and contract tests |
 
-Unofficial project, not affiliated with Anthropic.
+Run the test suite with Node.js:
+
+```bash
+npm test
+```
+
+---
+
+*Unofficial open-source project, not affiliated with Anthropic.*

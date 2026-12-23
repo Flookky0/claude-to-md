@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Claude Chat to Markdown",
-  "version": "1.0.2",
-  "description": "Save the Claude chat you have open as a Markdown (.md) file, or copy it to the clipboard.",
+  "version": "1.1.0",
+  "description": "Export Claude chats, projects, and artifacts to clean Markdown (.md) or ZIP archives.",
   "minimum_chrome_version": "105",
   "permissions": ["scripting"],
   "host_permissions": ["https://claude.ai/*"],

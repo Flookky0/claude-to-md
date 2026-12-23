@@ -9,17 +9,26 @@
 <main id="message" aria-live="polite">
   <p id="message-title">Reading this chat…</p>
   <p id="message-text"></p>
-  <button id="message-action" class="secondary" hidden></button>
+  <div class="message-actions">
+    <button id="message-action" class="primary" hidden></button>
+    <button id="message-secondary" class="secondary" hidden></button>
+  </div>
 </main>
 
 <main id="ready" hidden>
-  <h1 id="title" dir="auto"></h1>
+  <div class="header-row">
+    <h1 id="title" dir="auto"></h1>
+    <button id="open-studio" class="icon-link" title="Open Export Studio for preview, turn selection, and batch export">Studio &#8599;</button>
+  </div>
   <p id="summary"></p>
   <p id="replying" hidden>Claude is still replying, so the last message may be cut off.
     <button id="reload" class="link">Read again</button></p>
 
   <label class="field" for="name">File name</label>
-  <div class="name"><input id="name" type="text" dir="auto" spellcheck="false" autocomplete="off"><span>.md</span></div>
+  <div class="name">
+    <input id="name" type="text" dir="auto" spellcheck="false" autocomplete="off">
+    <span id="ext">.md</span>
+  </div>
 
   <fieldset>
     <legend>Include</legend>
@@ -27,15 +36,39 @@
     <label><input type="checkbox" name="attachments"><span>Attachment text</span><output></output></label>
     <label><input type="checkbox" name="thinking"><span>Claude’s thinking</span><output></output></label>
     <label><input type="checkbox" name="tools"><span>Tool calls and results</span><output></output></label>
+    <label><input type="checkbox" name="branches"><span>Alternative branches</span><output></output></label>
     <label><input type="checkbox" name="times"><span>Message times</span></label>
     <label><input type="checkbox" name="details"><span>Link, model and dates at the top</span></label>
   </fieldset>
+
+  <details id="more-options">
+    <summary>Format &amp; bundle options</summary>
+    <div class="more-body">
+      <label class="inline-select">
+        <span>Preset</span>
+        <select id="preset">
+          <option value="custom">Custom</option>
+          <option value="standard">Standard Markdown</option>
+          <option value="obsidian">Obsidian Notes</option>
+          <option value="minimal">Minimal Q&amp;A</option>
+          <option value="context">LLM Context</option>
+        </select>
+      </label>
+      <label><input type="checkbox" name="separateCreations"><span>Separate artifact files (.zip)</span></label>
+      <label><input type="checkbox" name="toc"><span>Table of contents</span></label>
+    </div>
+  </details>
 
   <div class="actions">
     <button id="download" class="primary">Download</button>
     <button id="copy" class="secondary">Copy</button>
   </div>
   <p id="status" role="status"></p>
+  <div class="footer-links">
+    <button id="preview-btn" class="link">Preview &amp; select turns</button>
+    <span aria-hidden="true">·</span>
+    <button id="batch-btn" class="link">Batch export</button>
+  </div>
 </main>
 <script type="module" src="popup.js"></script>
 </body>

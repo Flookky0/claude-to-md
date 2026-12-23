@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Claude Chat to Markdown — Studio</title>
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-title">Claude Chat to Markdown</span>
+    <span class="brand-badge">Studio</span>
+  </div>
+  <nav class="mode-tabs" role="tablist" aria-label="Studio views">
+    <button id="tab-inspector" class="tab-btn" role="tab" aria-selected="true" aria-controls="view-inspector" tabindex="0" data-view="inspector">Chat Inspector</button>
+    <button id="tab-batch" class="tab-btn" role="tab" aria-selected="false" aria-controls="view-batch" tabindex="-1" data-view="batch">Batch &amp; Library</button>
+  </nav>
+  <div class="topbar-actions">
+    <span id="conn-pill" class="pill" role="status" aria-live="polite">Checking claude.ai…</span>
+    <button id="connect-btn" class="secondary small" hidden>Connect claude.ai</button>
+    <button id="import-btn" class="secondary small">Import JSON</button>
+    <input id="import-input" type="file" accept=".json,application/json" hidden>
+  </div>
+</header>
+
+<div id="drop-overlay" class="drop-overlay" hidden>
+  <div class="drop-box">Drop Claude <code>conversations.json</code> or chat JSON to load offline</div>
+</div>
+
+<!-- ========================================================= CHAT INSPECTOR -->
+<main id="view-inspector" class="workspace" role="tabpanel" aria-labelledby="tab-inspector">
+  <section id="inspector-empty" class="empty-state" hidden>
+    <div class="empty-card">
+      <h1 id="empty-title">No chat loaded yet</h1>
+      <p id="empty-desc">Open a chat on claude.ai and click the extension icon, pick any chat from <strong>Batch &amp; Library</strong>, or drop a Claude JSON export file anywhere on this page.</p>
+      <div class="empty-actions">
+        <button id="empty-retry" class="primary" hidden>Try again</button>
+        <button id="empty-browse" class="primary">Browse claude.ai library</button>
+        <button id="empty-import" class="secondary">Import JSON file</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="inspector-shell" class="inspector-shell" hidden>
+    <aside class="sidebar">
+      <div class="side-section">
+        <label class="side-label" for="opt-preset">Preset</label>
+        <select id="opt-preset" class="select-full">
+          <option value="custom">Custom</option>
+          <option value="standard">Standard Markdown</option>
+          <option value="obsidian">Obsidian Notes</option>
+          <option value="minimal">Minimal Q&amp;A</option>
+          <option value="context">LLM Context</option>
+        </select>
+      </div>
+
+      <div class="side-section" id="branch-section" hidden>
+        <label class="side-label" for="branch-select">Conversation branch</label>
+        <select id="branch-select" class="select-full"></select>
+      </div>
+
+      <div class="side-section">
+        <span class="side-label">Include</span>
+        <div class="check-list">
+          <label><input type="checkbox" data-opt="creations"><span>Artifacts &amp; files</span><output id="cnt-creations"></output></label>
+          <label><input type="checkbox" data-opt="attachments"><span>Attachment text</span><output id="cnt-attachments"></output></label>
+          <label><input type="checkbox" data-opt="thinking"><span>Claude’s thinking</span><output id="cnt-thinking"></output></label>
+          <label><input type="checkbox" data-opt="tools"><span>Tool calls &amp; results</span><output id="cnt-tools"></output></label>
+          <label><input type="checkbox" data-opt="branches"><span>Alternative branches</span><output id="cnt-branches"></output></label>
+          <label><input type="checkbox" data-opt="times"><span>Message times</span></label>
+          <label><input type="checkbox" data-opt="details"><span>Frontmatter details</span></label>
+          <label><input type="checkbox" data-opt="toc"><span>Table of contents</span></label>
+        </div>
+      </div>
+
+      <details class="side-section" open>
+        <summary class="side-label">Formatting</summary>
+        <div class="form-grid">
+          <label><span>Speakers</span>
+            <select data-opt-select="speakerStyle">
+              <option value="headings">Headings</option>
+              <option value="obsidian">Obsidian</option>
+              <option value="bold">Bold inline</option>
+            </select>
+          </label>
+          <label><span>Heading</span>
+            <select data-opt-select="headingLevel">
+              <option value="2">## H2</option>
+              <option value="3">### H3</option>
+            </select>
+          </label>
+          <label><span>Time format</span>
+            <select data-opt-select="timeFormat">
+              <option value="local">Local 24h</option>
+              <option value="iso">ISO 8601</option>
+              <option value="date">Date only</option>
+            </select>
+          </label>
+          <label><span>Your label</span><input type="text" data-opt-text="humanLabel" placeholder="You"></label>
+          <label><span>Claude label</span><input type="text" data-opt-text="assistantLabel" placeholder="Claude"></label>
+          <label><span>Tags</span><input type="text" data-opt-text="tags" placeholder="claude, notes"></label>
+          <label class="span-check"><input type="checkbox" data-opt="dividers"><span>Turn dividers (---)</span></label>
+          <label class="span-check"><input type="checkbox" data-opt="separateCreations"><span>Separate artifacts in ZIP</span></label>
+        </div>
+      </details>
+
+      <details class="side-section">
+        <summary class="side-label">Messages (<span id="turns-selected-count">0</span>)</summary>
+        <div class="turn-controls">
+          <button id="turns-all" class="link-btn" type="button">All</button>
+          <button id="turns-none" class="link-btn" type="button">None</button>
+        </div>
+        <div id="turn-list" class="turn-list"></div>
+      </details>
+    </aside>
+
+    <section class="main-pane">
+      <div class="doc-bar">
+        <div class="doc-meta">
+          <h1 id="doc-title" dir="auto"></h1>
+          <p id="doc-stats" class="muted"></p>
+        </div>
+        <div class="doc-actions">
+          <div class="name-box">
+            <input id="doc-filename" type="text" dir="auto" spellcheck="false" aria-label="Export file name">
+            <span id="doc-ext">.md</span>
+          </div>
+          <button id="btn-copy-md" class="secondary">Copy</button>
+          <button id="btn-download-md" class="primary">Download .md</button>
+          <button id="btn-download-zip" class="secondary" hidden>Download .zip</button>
+        </div>
+      </div>
+
+      <div class="subtab-bar">
+        <div class="subtabs" role="tablist" aria-label="Output views">
+          <button id="subtab-preview" class="subtab active" data-subtab="preview" role="tab" aria-selected="true" aria-controls="pane-preview" tabindex="0">Formatted Preview</button>
+          <button id="subtab-raw" class="subtab" data-subtab="raw" role="tab" aria-selected="false" aria-controls="pane-raw" tabindex="-1">Raw Markdown</button>
+          <button id="subtab-artifacts" class="subtab" data-subtab="artifacts" role="tab" aria-selected="false" aria-controls="pane-artifacts" tabindex="-1">Artifacts (<span id="artifacts-tab-count">0</span>)</button>
+        </div>
+        <span id="inspector-status" class="muted" role="status" aria-live="polite"></span>
+      </div>
+
+      <div id="pane-preview" class="pane preview-body" role="tabpanel" aria-labelledby="subtab-preview"></div>
+      <div id="pane-raw" class="pane" role="tabpanel" aria-labelledby="subtab-raw" hidden><pre id="raw-output"></pre></div>
+      <div id="pane-artifacts" class="pane" role="tabpanel" aria-labelledby="subtab-artifacts" hidden>
+        <div class="artifacts-toolbar">
+          <p class="muted">Final versions of all artifacts, files, and widgets created in this branch.</p>
+          <button id="btn-zip-artifacts" class="secondary small" hidden>Download all artifacts (.zip)</button>
+        </div>
+        <div id="artifacts-grid" class="artifacts-grid"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- ========================================================= BATCH & LIBRARY -->
+<main id="view-batch" class="batch-view" role="tabpanel" aria-labelledby="tab-batch" hidden>
+  <div class="batch-controls">
+    <div class="filter-row">
+      <input id="batch-search" type="search" placeholder="Search chats by title…" aria-label="Search chats">
+      <select id="batch-org" aria-label="Organization" hidden></select>
+      <select id="batch-project" aria-label="Filter by project">
+        <option value="all">All projects</option>
+      </select>
+      <select id="batch-date" aria-label="Filter by date">
+        <option value="all">All time</option>
+        <option value="7">Last 7 days</option>
+        <option value="30">Last 30 days</option>
+        <option value="90">Last 90 days</option>
+      </select>
+      <select id="batch-sort" aria-label="Sort chats">
+        <option value="updated">Recently updated</option>
+        <option value="created">Newest created</option>
+        <option value="oldest">Oldest first</option>
+        <option value="title">Title A–Z</option>
+      </select>
+      <label class="chip-check"><input id="batch-starred" type="checkbox"><span>Starred</span></label>
+      <button id="batch-refresh" class="secondary small">Refresh</button>
+    </div>
+
+    <div class="export-row">
+      <div class="sel-controls">
+        <button id="sel-all" class="link-btn" type="button">Select visible</button>
+        <button id="sel-none" class="link-btn" type="button">Clear</button>
+        <button id="sel-invert" class="link-btn" type="button">Invert</button>
+        <span id="sel-summary" class="muted">0 selected</span>
+      </div>
+
+      <div class="bundle-controls">
+        <select id="batch-mode" aria-label="Batch output mode">
+          <option value="zip">ZIP of .md files</option>
+          <option value="merged">Single combined .md</option>
+        </select>
+        <select id="batch-folders" aria-label="Folder structure">
+          <option value="project">Organize by project</option>
+          <option value="flat">Flat folder</option>
+        </select>
+        <label class="chip-check"><input id="batch-date-prefix" type="checkbox" checked><span>Date prefix</span></label>
+        <label class="chip-check"><input id="batch-index" type="checkbox" checked><span>_index.md</span></label>
+        <label class="chip-check"><input id="batch-artifacts" type="checkbox"><span>Extract artifacts</span></label>
+        <button id="batch-export" class="primary" disabled>Export selected</button>
+        <button id="batch-cancel" class="secondary" hidden>Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="batch-progress" class="progress-panel" hidden>
+    <div class="progress-head">
+      <span id="progress-text" role="status" aria-live="polite">Preparing…</span>
+      <button id="retry-failed" class="secondary small" hidden>Retry failed</button>
+    </div>
+    <progress id="progress-bar" value="0" max="100"></progress>
+  </div>
+
+  <div id="batch-message" class="batch-message" role="status" aria-live="polite" hidden></div>
+  <div id="batch-list" class="batch-list"></div>
+</main>
+
+<script type="module" src="studio.js"></script>
+</body>
+</html>
