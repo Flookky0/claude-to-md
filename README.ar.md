@@ -8,7 +8,7 @@
 
 [English](README.md) · **العربية**
 
-`إضافة كروم (Manifest V3)` · `Chrome 105+` · `بدون مكتبات خارجية` · [رخصة MIT](LICENSE)
+`إضافة كروم (Manifest V3)` · `Chrome 105+` · `بدون مكتبات خارجية` · [رخصة GPL-3.0](LICENSE)
 
 </div>
 

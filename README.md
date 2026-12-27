@@ -8,7 +8,7 @@
 
 **English** · [العربية](README.ar.md)
 
-`Chrome Extension (Manifest V3)` · `Chrome 105+` · `Zero Dependencies` · [MIT License](LICENSE)
+`Chrome Extension (Manifest V3)` · `Chrome 105+` · `Zero Dependencies` · [GPL-3.0 License](LICENSE)
 
 </div>
 
