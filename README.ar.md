@@ -8,7 +8,7 @@
 
 [English](README.md) · **العربية**
 
-`إضافة كروم (Manifest V3)` · `Chrome 105+` · `بدون مكتبات خارجية` · [رخصة GPL-3.0](LICENSE)
+`إضافة لكروم وفايرفوكس (Manifest V3)` · `Chrome 105+` · `Firefox 140+` · `بدون مكتبات خارجية` · [رخصة GPL-3.0](LICENSE)
 
 </div>
 
@@ -16,9 +16,13 @@
 
 ## التثبيت
 
-1. حمّل المشروع عبر **Code → Download ZIP** (أو انسخه عبر `git clone`) وفك الضغط في مجلد دائم.
-2. افتح صفحة الإضافات `chrome://extensions` في متصفح Chrome وفعّل **وضع المطوّر (Developer mode)**.
-3. اضغط على **تحميل إضافة غير مضغوطة (Load unpacked)** واختر المجلد الذي يحتوي على ملف `manifest.json`.
+### Chrome / Edge / Brave
+1. نزّل أرشيف كروم `.zip` من صفحة **Releases** (أو عبر **Code → Download ZIP**) وفك الضغط في مجلد دائم.
+2. افتح `chrome://extensions`، وفعّل **وضع المطوّر (Developer mode)**، واضغط **Load unpacked** واختر المجلد المحتوي على `manifest.json`.
+
+### Firefox
+1. نزّل أرشيف فايرفوكس `.zip` من صفحة **Releases** (أو انسخ `manifest.firefox.json` ليحل محل `manifest.json` في المجلد المحمّل).
+2. افتح `about:debugging#/runtime/this-firefox`، واضغط **Load Temporary Add-on…**، واختر `manifest.json` (أو ثبّت ملف فايرفوكس `.zip`). وامنح صلاحية الوصول إلى `https://claude.ai/*` عند الطلب.
 
 ---
 
@@ -63,6 +67,7 @@
 
 | الملف | الوظيفة |
 |---|---|
+| `manifest.json`, `manifest.firefox.json` | ملفات تعريف الإضافة لمتصفحي Chrome وFirefox (MV3) |
 | `read-chat.js`, `claude-client.js` | قراءة المحادثة المفتوحة وقوائم المشاريع والمحادثات من `claude.ai` |
 | `converter.js` | تحويل المحادثات والملفات والأدوات والفروع إلى Markdown آمن ومنسق |
 | `zip.js` | منشئ أرشيفات `.zip` مدمج بدون مكتبات خارجية |

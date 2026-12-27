@@ -1,18 +1,29 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execInTab, findClaudeTab, pageFetchCatalog, pageFetchConversation } from '../claude-client.js';
+import {
+  execInTab,
+  findClaudeTab,
+  getExt,
+  hasClaudeHostPermission,
+  pageFetchCatalog,
+  pageFetchConversation,
+  requestClaudeHostPermission,
+} from '../claude-client.js';
 
-function withMockBrowserGlobals(mockFetch, cookie = '', mockChrome = null) {
+function withMockBrowserGlobals(mockFetch, cookie = '', mockChrome = null, mockBrowser = undefined) {
   const prevFetch = globalThis.fetch;
   const prevDoc = globalThis.document;
   const prevChrome = globalThis.chrome;
+  const prevBrowser = globalThis.browser;
   globalThis.fetch = mockFetch;
   globalThis.document = { cookie };
   if (mockChrome) globalThis.chrome = mockChrome;
+  if (mockBrowser !== undefined) globalThis.browser = mockBrowser;
   return () => {
     globalThis.fetch = prevFetch;
     globalThis.document = prevDoc;
     globalThis.chrome = prevChrome;
+    globalThis.browser = prevBrowser;
   };
 }
 
@@ -238,5 +249,38 @@ test('pageFetchConversation falls back to org discovery on stale orgId and findC
     assert.equal(chatRes.orgId, validOrg);
   } finally {
     restore();
+  }
+});
+
+test('getExt, hasClaudeHostPermission, and requestClaudeHostPermission support Firefox browser API and Chrome fallback', async () => {
+  const browserMock = {
+    permissions: {
+      contains: async ({ origins }) => origins.includes('https://claude.ai/*') && false,
+      request: async () => true,
+    },
+  };
+  const chromeMock = {
+    permissions: {
+      contains: async () => true,
+      request: async () => false,
+    },
+  };
+
+  const restoreBrowser = withMockBrowserGlobals(async () => ({}), '', chromeMock, browserMock);
+  try {
+    assert.equal(getExt(), browserMock);
+    assert.equal(await hasClaudeHostPermission(), false);
+    assert.equal(await requestClaudeHostPermission(), true);
+  } finally {
+    restoreBrowser();
+  }
+
+  const restoreChromeOnly = withMockBrowserGlobals(async () => ({}), '', chromeMock, undefined);
+  try {
+    assert.equal(getExt(), chromeMock);
+    assert.equal(await hasClaudeHostPermission(), true);
+    assert.equal(await requestClaudeHostPermission(), false);
+  } finally {
+    restoreChromeOnly();
   }
 });

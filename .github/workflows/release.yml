@@ -21,7 +21,7 @@ jobs:
           node-version: '22'
           package-manager-cache: false
 
-      - name: Verify tag matches manifest.json and package.json
+      - name: Verify tag matches manifests and package.json
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
@@ -32,14 +32,16 @@ jobs:
           expected = tag[1:] if tag.startswith("v") else tag
 
           with open("manifest.json", encoding="utf-8") as f:
-              manifest_ver = json.load(f).get("version")
+              chrome_ver = json.load(f).get("version")
+          with open("manifest.firefox.json", encoding="utf-8") as f:
+              firefox_ver = json.load(f).get("version")
           with open("package.json", encoding="utf-8") as f:
               pkg_ver = json.load(f).get("version")
 
-          if manifest_ver != expected or pkg_ver != expected:
+          if chrome_ver != expected or firefox_ver != expected or pkg_ver != expected:
               print(
                   f"Version mismatch for tag {tag}: "
-                  f"manifest.json={manifest_ver!r}, package.json={pkg_ver!r}",
+                  f"manifest.json={chrome_ver!r}, manifest.firefox.json={firefox_ver!r}, package.json={pkg_ver!r}",
                   file=sys.stderr,
               )
               sys.exit(1)
@@ -49,38 +51,63 @@ jobs:
       - name: Run tests
         run: npm test
 
-      - name: Extract release notes and package extension ZIP
+      - name: Extract release notes and package Chrome & Firefox extension ZIPs
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
           python3 - <<'PY'
-          import os, pathlib, re, zipfile
+          import json, os, pathlib, re, zipfile
 
           tag = os.environ["TAG_NAME"]
           version = tag[1:] if tag.startswith("v") else tag
 
-          # Package only runtime Chrome extension files (exclude dev/docs/CI directories).
-          zip_path = f"/tmp/claude-to-md-{tag}.zip"
+          # Package runtime extension files cleanly for Chrome and Firefox.
           excluded_roots = {"tests"}
-          excluded_files = {"package.json", "package-lock.json", "README.md", "README.ar.md", "CHANGELOG.md"}
+          excluded_files = {
+              "package.json",
+              "package-lock.json",
+              "README.md",
+              "README.ar.md",
+              "CHANGELOG.md",
+              "manifest.firefox.json",
+          }
 
-          with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-              for path in sorted(pathlib.Path(".").rglob("*")):
-                  if not path.is_file():
-                      continue
-                  if any(part.startswith(".") for part in path.parts):
-                      continue
-                  if path.parts[0] in excluded_roots or path.name in excluded_files:
-                      continue
+          runtime_files = []
+          for path in sorted(pathlib.Path(".").rglob("*")):
+              if not path.is_file():
+                  continue
+              if any(part.startswith(".") for part in path.parts):
+                  continue
+              if path.parts[0] in excluded_roots or path.name in excluded_files:
+                  continue
+              runtime_files.append(path)
+
+          chrome_zip = f"/tmp/claude-to-md-{tag}-chrome.zip"
+          with zipfile.ZipFile(chrome_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+              for path in runtime_files:
                   zf.write(path, path.as_posix())
 
-          # Verify archive integrity and presence of manifest.json at archive root.
-          with zipfile.ZipFile(zip_path, "r") as zf:
-              bad = zf.testzip()
-              assert bad is None, f"Corrupt archive entry: {bad}"
-              names = zf.namelist()
-              assert "manifest.json" in names, "manifest.json missing from archive"
-              print(f"Built {zip_path} with {len(names)} files")
+          firefox_zip = f"/tmp/claude-to-md-{tag}-firefox.zip"
+          with zipfile.ZipFile(firefox_zip, "w", zipfile.ZIP_DEFLATED) as zf:
+              for path in runtime_files:
+                  if path.as_posix() == "manifest.json":
+                      continue
+                  zf.write(path, path.as_posix())
+              zf.write(pathlib.Path("manifest.firefox.json"), "manifest.json")
+
+          for zip_path, is_firefox in [(chrome_zip, False), (firefox_zip, True)]:
+              with zipfile.ZipFile(zip_path, "r") as zf:
+                  bad = zf.testzip()
+                  assert bad is None, f"Corrupt archive entry: {bad}"
+                  names = zf.namelist()
+                  assert "manifest.json" in names, f"manifest.json missing from {zip_path}"
+                  assert "manifest.firefox.json" not in names, f"manifest.firefox.json leaked into {zip_path}"
+                  manifest_data = json.loads(zf.read("manifest.json").decode("utf-8"))
+                  if is_firefox:
+                      assert "browser_specific_settings" in manifest_data, "gecko settings missing from Firefox archive"
+                  else:
+                      assert "browser_specific_settings" not in manifest_data, "gecko settings leaked into Chrome archive"
+                  print(f"Built {zip_path} with {len(names)} files")
 
           # Extract matching section from CHANGELOG.md if present.
           notes_path = pathlib.Path("/tmp/release-notes.md")
@@ -98,7 +125,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
-          ARGS=("$TAG_NAME" "/tmp/claude-to-md-${TAG_NAME}.zip" --title "$TAG_NAME" --verify-tag)
+          ARGS=(
+            "$TAG_NAME"
+            "/tmp/claude-to-md-${TAG_NAME}-chrome.zip"
+            "/tmp/claude-to-md-${TAG_NAME}-firefox.zip"
+            --title "$TAG_NAME"
+            --verify-tag
+          )
           if [[ "$TAG_NAME" == *-* ]]; then
             ARGS+=(--prerelease)
           fi

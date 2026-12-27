@@ -1,17 +1,47 @@
-// Runs claude.ai API queries inside an open claude.ai tab via chrome.scripting.executeScript
-// so session cookies, origin, and Cloudflare clearance work transparently.
+// Runs claude.ai API queries inside an open claude.ai tab via scripting.executeScript
+// so session cookies, origin, and Cloudflare clearance work transparently across Chrome and Firefox.
+
+const CLAUDE_ORIGIN = 'https://claude.ai/*';
+
+/** Return the active WebExtension API namespace (`browser` in Firefox, `chrome` in Chromium). */
+export function getExt() {
+  return globalThis.browser ?? globalThis.chrome;
+}
+
+/** Check whether host access to claude.ai is currently granted (needed in Firefox MV3 where host permissions are opt-in). */
+export async function hasClaudeHostPermission() {
+  const api = getExt()?.permissions;
+  if (!api?.contains) return true;
+  try {
+    return await api.contains({ origins: [CLAUDE_ORIGIN] });
+  } catch {
+    return false;
+  }
+}
+
+/** Prompt the user to grant claude.ai host access (must be called from a user gesture). */
+export async function requestClaudeHostPermission() {
+  const api = getExt()?.permissions;
+  if (!api?.request) return false;
+  try {
+    return await api.request({ origins: [CLAUDE_ORIGIN] });
+  } catch {
+    return false;
+  }
+}
 
 /** Find a non-discarded open claude.ai tab (preferring `preferredTabId` and active). */
 export async function findClaudeTab(preferredTabId = null) {
+  const ext = getExt();
   if (preferredTabId != null) {
     try {
-      const tab = await chrome.tabs.get(Number(preferredTabId));
+      const tab = await ext.tabs.get(Number(preferredTabId));
       if (tab?.url?.startsWith('https://claude.ai/') && !tab.discarded) return tab;
     } catch {
       // Tab may have been closed; fall back to querying open claude.ai tabs.
     }
   }
-  const tabs = (await chrome.tabs.query({ url: 'https://claude.ai/*' })).filter((t) => !t.discarded);
+  const tabs = (await ext.tabs.query({ url: CLAUDE_ORIGIN })).filter((t) => !t.discarded);
   if (!tabs.length) return null;
   tabs.sort((a, b) =>
     Number(Boolean(b.active)) - Number(Boolean(a.active)) ||
@@ -22,7 +52,7 @@ export async function findClaudeTab(preferredTabId = null) {
 
 export async function execInTab(tabId, func, args = []) {
   try {
-    const results = await chrome.scripting.executeScript({
+    const results = await getExt().scripting.executeScript({
       target: { tabId },
       func,
       args,

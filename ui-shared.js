@@ -45,7 +45,10 @@ export function triggerDownload(blob, fileName) {
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = fileName;
+  anchor.style.display = 'none';
+  (document.body ?? document.documentElement)?.append(anchor);
   anchor.click();
+  anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 

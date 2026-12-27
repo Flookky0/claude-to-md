@@ -8,7 +8,7 @@
 
 **English** · [العربية](README.ar.md)
 
-`Chrome Extension (Manifest V3)` · `Chrome 105+` · `Zero Dependencies` · [GPL-3.0 License](LICENSE)
+`Chrome & Firefox (Manifest V3)` · `Chrome 105+` · `Firefox 140+` · `Zero Dependencies` · [GPL-3.0 License](LICENSE)
 
 </div>
 
@@ -16,9 +16,13 @@
 
 ## Install
 
-1. Click **Code → Download ZIP** (or clone this repository) and unzip it into a permanent folder.
-2. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
-3. Click **Load unpacked** and select the folder containing `manifest.json`.
+### Chrome / Edge / Brave
+1. Download the Chrome `.zip` from **Releases** (or click **Code → Download ZIP**) and unzip it into a permanent folder.
+2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the folder containing `manifest.json`.
+
+### Firefox
+1. Download the Firefox `.zip` from **Releases** (or copy `manifest.firefox.json` over `manifest.json` in a downloaded folder).
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `manifest.json` (or install the Firefox `.zip`). Grant access to `https://claude.ai/*` when prompted.
 
 ---
 
@@ -63,6 +67,7 @@ Click **Studio** in the popup (or use the popup’s quick buttons while browsing
 
 | File | Purpose |
 |---|---|
+| `manifest.json`, `manifest.firefox.json` | Extension manifests for Chrome and Firefox (MV3) |
 | `read-chat.js`, `claude-client.js` | Reads open chats, projects, and conversation history from `claude.ai` |
 | `converter.js` | Converts chats, artifacts, tools, and branches into sanitized Markdown |
 | `zip.js` | Built-in `.zip` archive creator |

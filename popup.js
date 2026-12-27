@@ -7,7 +7,7 @@ import {
   safeFileName,
   toMarkdown,
 } from './converter.js';
-import { findClaudeTab } from './claude-client.js';
+import { findClaudeTab, getExt, hasClaudeHostPermission, requestClaudeHostPermission } from './claude-client.js';
 import {
   buildSingleChatZip,
   buildStudioQuery,
@@ -33,8 +33,8 @@ const options = { ...DEFAULTS, ...readSaved('options') };
 let attempt = 0;
 let loadingTab = null;
 
-// If the tab moves to another page while we read it, Chrome may never answer. Start over.
-chrome.tabs.onUpdated.addListener((tabId, change) => {
+// If the tab moves to another page while we read it, the browser may never answer. Start over.
+getExt().tabs.onUpdated.addListener((tabId, change) => {
   if (tabId === loadingTab && change.status === 'loading' && change.url) load();
 });
 
@@ -42,9 +42,26 @@ async function load() {
   const current = ++attempt;
   loadingTab = null;
   showMessage('Reading this chat…');
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
 
-  // Chrome only reveals the address of tabs this extension may read: claude.ai.
+  if (!(await hasClaudeHostPermission())) {
+    if (current !== attempt) return;
+    return showMessage(
+      'Allow access to claude.ai',
+      'Grant permission to read claude.ai tabs so this extension can export your chats, or import a JSON archive in Studio.',
+      {
+        label: 'Grant access',
+        run: async () => {
+          if (await requestClaudeHostPermission()) load();
+        },
+      },
+      { label: 'Import JSON', run: () => openStudio({ mode: 'import' }) }
+    );
+  }
+
+  const ext = getExt();
+  const [tab] = await ext.tabs.query({ active: true, currentWindow: true });
+
+  // Browsers only reveal the address of tabs this extension may read: claude.ai.
   if (!tab?.url?.startsWith('https://claude.ai/')) {
     const claudeTab = await findClaudeTab();
     if (current !== attempt) return;
@@ -60,7 +77,7 @@ async function load() {
     return showMessage(
       'Open a Claude chat first',
       'Open claude.ai to export chats, or open Studio to import a local JSON archive.',
-      { label: 'Go to claude.ai', run: () => chrome.tabs.create({ url: 'https://claude.ai/recents' }) },
+      { label: 'Go to claude.ai', run: () => ext.tabs.create({ url: 'https://claude.ai/recents' }) },
       { label: 'Open Studio', run: () => openStudio({ mode: 'batch' }) },
       { label: 'Import JSON', run: () => openStudio({ mode: 'import' }) }
     );
@@ -69,7 +86,7 @@ async function load() {
   let result;
   loadingTab = tab.id;
   try {
-    const executed = await chrome.scripting.executeScript({
+    const executed = await ext.scripting.executeScript({
       target: { tabId: tab.id },
       files: ['read-chat.js'],
     });
@@ -132,7 +149,7 @@ function showFailure({ code, status, page, projectId }, tabId) {
     return showMessage('Couldn’t reach Claude', 'Check your connection, then try again.', retry);
   }
   if (code === 'too-big') {
-    return showMessage('This chat is too large', 'Chrome can’t pass a chat over 50 MB to the popup.');
+    return showMessage('This chat is too large', 'The browser can’t pass a chat over 50 MB to the popup.');
   }
   if (code === 'unexpected') {
     return showMessage(
@@ -268,7 +285,7 @@ $('copy').addEventListener('click', async () => {
     await navigator.clipboard.writeText(markdown);
     $('status').textContent = 'Copied to clipboard';
   } catch {
-    $('status').textContent = 'Chrome blocked the copy. Use Download instead.';
+    $('status').textContent = 'The browser blocked the copy. Use Download instead.';
   }
 });
 
@@ -308,8 +325,9 @@ function openStudio(params = {}) {
     id: source?.id,
   });
 
-  const url = chrome.runtime.getURL(`studio.html${qs.toString() ? `?${qs}` : ''}`);
-  chrome.tabs.create({ url });
+  const ext = getExt();
+  const url = ext.runtime.getURL(`studio.html${qs.toString() ? `?${qs}` : ''}`);
+  ext.tabs.create({ url });
 }
 
 $('open-studio').addEventListener('click', () => openStudio());

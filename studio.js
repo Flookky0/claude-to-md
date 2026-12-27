@@ -12,7 +12,14 @@ import {
   safeFileName,
   toMarkdown,
 } from './converter.js';
-import { fetchConversation, fetchWorkspaceCatalog, findClaudeTab } from './claude-client.js';
+import {
+  fetchConversation,
+  fetchWorkspaceCatalog,
+  findClaudeTab,
+  getExt,
+  hasClaudeHostPermission,
+  requestClaudeHostPermission,
+} from './claude-client.js';
 import { renderMarkdown } from './markdown-render.js';
 import {
   buildSingleChatZip,
@@ -139,6 +146,16 @@ initTablist(subtabs, (btn) => setSubtab(btn.dataset.subtab));
 // ------------------------------------------------------------ connection bar
 
 async function ensureClaudeTab() {
+  if (!(await hasClaudeHostPermission())) {
+    claudeTabId = null;
+    if (catalogSource !== 'local') {
+      updateConnPill('warn', 'claude.ai access needed');
+      $('connect-btn').textContent = 'Grant access';
+      $('connect-btn').hidden = false;
+    }
+    return null;
+  }
+  $('connect-btn').textContent = 'Connect claude.ai';
   const tab = await findClaudeTab(claudeTabId);
   if (tab) {
     claudeTabId = tab.id;
@@ -161,9 +178,13 @@ function updateConnPill(kind, text) {
 }
 
 $('connect-btn').addEventListener('click', async () => {
+  if (!(await hasClaudeHostPermission())) {
+    const granted = await requestClaudeHostPermission();
+    if (!granted) return;
+  }
   const tab = await ensureClaudeTab();
   if (tab) loadLiveCatalog();
-  else chrome.tabs.create({ url: 'https://claude.ai/recents' });
+  else getExt().tabs.create({ url: 'https://claude.ai/recents' });
 });
 
 // --------------------------------------------------------- inspector controls
@@ -629,7 +650,9 @@ async function loadLiveCatalog(requestedOrgId = activeOrgId) {
     const tab = await ensureClaudeTab();
     if (seq !== catalogLoadSeq) return false;
     if (!tab) {
-      $('batch-message').textContent = 'Open claude.ai in any tab to browse your live chats, or import a local Claude conversations.json file.';
+      $('batch-message').textContent = (await hasClaudeHostPermission())
+        ? 'Open claude.ai in any tab to browse your live chats, or import a local Claude conversations.json file.'
+        : 'Click "Grant access" above to allow reading claude.ai tabs, or import a local Claude conversations.json file.';
       return false;
     }
 

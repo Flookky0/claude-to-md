@@ -18,14 +18,30 @@ function assertStrictCspHtml(html, fileName) {
   assert.doesNotMatch(html, /javascript:/i, `${fileName} must not contain javascript: URLs`);
 }
 
-test('manifest.json is valid MV3 with minimal permissions and existing assets', () => {
-  const manifest = JSON.parse(readFileSync(resolve(ROOT, 'manifest.json'), 'utf8'));
-  assert.equal(manifest.manifest_version, 3);
-  assert.deepEqual(manifest.permissions, ['scripting']);
-  assert.deepEqual(manifest.host_permissions, ['https://claude.ai/*']);
-  assert.ok(existsSync(resolve(ROOT, manifest.action.default_popup)));
-  for (const iconPath of Object.values(manifest.icons)) {
-    assert.ok(existsSync(resolve(ROOT, iconPath)), `missing icon ${iconPath}`);
+test('manifest.json and manifest.firefox.json are valid MV3 with matching versions, minimal permissions, and existing assets', () => {
+  const chromeManifest = JSON.parse(readFileSync(resolve(ROOT, 'manifest.json'), 'utf8'));
+  const firefoxManifest = JSON.parse(readFileSync(resolve(ROOT, 'manifest.firefox.json'), 'utf8'));
+
+  assert.equal(chromeManifest.version, firefoxManifest.version);
+  assert.equal(chromeManifest.browser_specific_settings, undefined);
+  assert.equal(firefoxManifest.minimum_chrome_version, undefined);
+  assert.ok(firefoxManifest.browser_specific_settings?.gecko?.id);
+  assert.ok(Number.parseFloat(firefoxManifest.browser_specific_settings?.gecko?.strict_min_version) >= 140);
+  assert.deepEqual(firefoxManifest.browser_specific_settings?.gecko?.data_collection_permissions?.required, ['none']);
+
+  for (const manifest of [chromeManifest, firefoxManifest]) {
+    assert.equal(manifest.manifest_version, 3);
+    assert.deepEqual(manifest.permissions, ['scripting']);
+    assert.deepEqual(manifest.host_permissions, ['https://claude.ai/*']);
+    assert.ok(existsSync(resolve(ROOT, manifest.action.default_popup)));
+    for (const iconPath of Object.values(manifest.icons)) {
+      assert.ok(existsSync(resolve(ROOT, iconPath)), `missing icon ${iconPath}`);
+    }
+  }
+
+  for (const jsName of ['claude-client.js', 'popup.js', 'studio.js']) {
+    const js = readFileSync(resolve(ROOT, jsName), 'utf8');
+    assert.doesNotMatch(js, /\bchrome\.(?:tabs|scripting|runtime|permissions)\b/, `${jsName} should use getExt() instead of raw chrome.*`);
   }
 });
 

@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Firefox MV3 support** (`manifest.firefox.json` with `gecko` settings and `data_collection_permissions`), cross-browser `browser ?? chrome` API helper (`getExt()`), and runtime `claude.ai` permission prompt (`hasClaudeHostPermission` / `requestClaudeHostPermission`)
+- Dual Chrome and Firefox `.zip` packaging in `.github/workflows/release.yml`
+
+### Changed
+- Switched project license from MIT to **GNU GPL v3.0** (`LICENSE`, `package.json`, `README.md`, `README.ar.md`)
+- Upgraded GitHub Actions workflow steps to `actions/checkout@v6` and `actions/setup-node@v6`
+- Updated `triggerDownload` in `ui-shared.js` to attach temporary anchor links to the DOM for reliable Firefox downloads
+
 ## [1.2.0] - 2026-12-27
 
 ### Added
