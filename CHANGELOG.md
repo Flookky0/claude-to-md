@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.0] - 2026-12-27
+
+### Added
+- **One-click Export All** from the Popup (open chats, `/recents`, `/project/…`, or an open background `claude.ai` tab) to automatically launch Studio and export all conversations in the active workspace
+- **Export all** buttons in Export Studio’s Batch toolbar and Inspector empty state, plus automatic selection when launching from a project page
+- Persistent workspace & truncation banner in Studio Batch & Library view
+- Expanded unit and contract tests for pagination edge cases, non-JSON `200` responses, stale org fallback, discarded tabs, batch path planning, and `_index.md` link escaping
+
+### Changed
+- Improved popup layout, responsive single-line buttons, RTL spacing, disabled button states, and keyboard focus handling
+- Synced conversion options across tabs via `storage` events and disabled separate artifact extraction in Batch view when artifacts are turned off
+- Updated `_index.md` link encoding (`#`, `%`, `?`, `[`, `]`, `(`, `)`) and avoided full DOM rebuilds on bulk selection
+
+### Fixed
+- Prevented silent truncation when `/chat_conversations` pagination is server-capped below page 1 or drops mid-way
+- Resolved async race conditions between offline JSON import, live catalog refresh, and batch export
+- Halted fatal `401` / disconnected-tab export loops cleanly for `Retry failed`, added adaptive `429` cooldowns, improved immediate `Cancel` handling, and added error handling to Studio Inspector ZIP downloads
+
 ## [1.1.0] - 2026-12-23
 
 ### Added
