@@ -2,20 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [1.3.0] - 2026-12-27
 
 ### Added
-- **Firefox MV3 support** (`manifest.firefox.json` with `gecko` settings and `data_collection_permissions`), cross-browser `browser ?? chrome` API helper (`getExt()`), and runtime `claude.ai` permission prompt (`hasClaudeHostPermission` / `requestClaudeHostPermission`)
-- Dual Chrome and Firefox `.zip` packaging in `.github/workflows/release.yml`
+- **Firefox MV3 support** (`manifest.firefox.json` with `gecko` settings and `data_collection_permissions`), cross-browser `browser ?? chrome` API helper (`getExt()`), and runtime `claude.ai` permission prompt (`hasClaudeHostPermission` / `requestClaudeHostPermission` + `permissions.onAdded`/`onRemoved` live sync)
+- Dual Chrome and Firefox `.zip` packaging (`-chrome.zip` and `-firefox.zip`) in `.github/workflows/release.yml` using an explicit runtime file allowlist
+- Expanded unit, DOM, and contract regression tests across `tests/*.test.js`
 
 ### Changed
 - Switched project license from MIT to **GNU GPL v3.0** (`LICENSE`, `package.json`, `README.md`, `README.ar.md`)
-- Upgraded GitHub Actions workflow steps to `actions/checkout@v6` and `actions/setup-node@v6`
-- Updated `triggerDownload` in `ui-shared.js` to attach temporary anchor links to the DOM with deferred cleanup for reliable Firefox downloads
+- Upgraded GitHub Actions workflow steps to `actions/checkout@v6` and `actions/setup-node@v6` (`package-manager-cache: false`)
+- Updated `triggerDownload` in `ui-shared.js` to attach temporary anchor links to the DOM with deferred cleanup, added `detectPreset` null safety, ZIP filename collision deduplication, ZWJ grapheme-safe batch path capping, and `_index.md` `updatedAt`/blank-project sanitization
+- Added `<meta name="viewport">` and fixed Studio 360px subtabs/preview horizontal overflow, RTL filename padding, speaker-label debounce sync, and popup scrollbar overflow
 
 ### Fixed
-- Preserved Firefox user-input gesture when requesting `claude.ai` permissions from Studio, synced live `permissions.onAdded`/`onRemoved` changes, and handled `InjectionResult.error` cleanly across popup and Studio
-- Fixed Studio RTL filename padding, narrow-viewport grid overflow, and screen-reader/focus behavior during batch export
+- Preserved Firefox user-input gesture when requesting `claude.ai` permissions from Studio, handled `InjectionResult.error` cleanly across popup and Studio, and aligned `read-chat.js` fast-fail HTTP statuses
+- Fixed `KNOWN_FILE_EXTS.has()` check, `selectedUuids` snapshot isolation (preventing deselected turn edits from leaking back), `creationsDir: ''` path parity, `activeBranch` missing-leaf fallback on branched vs unlinked linear chats, and entity-obfuscated dangerous URI schemes in `converter.js`
+- Fixed tight paragraph-to-GFM-table rendering, tab-indented fenced code blocks inside list items, and escaped brackets inside link labels in `markdown-render.js`
+- Fixed `claude-client.js` server-clamped pagination overlap/`<20` cap, mid-pagination stall truncation detection, `findClaudeTab` invalid tab ID coercion, negative `Retry-After` clamping, and `403` status preservation across org fallback
 
 ## [1.2.0] - 2026-12-27
 
