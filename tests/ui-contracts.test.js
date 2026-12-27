@@ -103,7 +103,9 @@ test('batch path planning, href encoding, _index.md escaping, and Studio URL bui
     updatedAt: '2026-06-01T12:00:00Z',
   });
   assert.ok(row.includes(`](${href})`));
-  assert.doesNotMatch(row, /<script>/);
+  assert.doesNotMatch(row, /(?:^|[^\\])<script>/);
+  assert.ok(row.includes('\\<script>alert(1)\\</script>'));
+  assert.ok(row.includes('\\[v1\\]'));
   assert.ok(row.includes('A \\| B'));
 
   // Studio URL builder preserves org for batch/export-all but omits chat/share and strips org for import
