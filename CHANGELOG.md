@@ -11,7 +11,11 @@ All notable changes to this project will be documented in this file.
 ### Changed
 - Switched project license from MIT to **GNU GPL v3.0** (`LICENSE`, `package.json`, `README.md`, `README.ar.md`)
 - Upgraded GitHub Actions workflow steps to `actions/checkout@v6` and `actions/setup-node@v6`
-- Updated `triggerDownload` in `ui-shared.js` to attach temporary anchor links to the DOM for reliable Firefox downloads
+- Updated `triggerDownload` in `ui-shared.js` to attach temporary anchor links to the DOM with deferred cleanup for reliable Firefox downloads
+
+### Fixed
+- Preserved Firefox user-input gesture when requesting `claude.ai` permissions from Studio, synced live `permissions.onAdded`/`onRemoved` changes, and handled `InjectionResult.error` cleanly across popup and Studio
+- Fixed Studio RTL filename padding, narrow-viewport grid overflow, and screen-reader/focus behavior during batch export
 
 ## [1.2.0] - 2026-12-27
 

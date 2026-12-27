@@ -78,7 +78,7 @@
       );
       if (res.ok) return { res, org };
       status = res.status;
-      if (status === 429 || status >= 500) throw fail('http', status);
+      if (status !== 403 && status !== 404) throw fail('http', status);
       return null;
     };
 

@@ -189,7 +189,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .check-list label:hover { background: var(--hover); }
 .check-list label:has(:disabled) { color: var(--muted); cursor: default; background: none; }
 .check-list input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--accent); }
-.check-list output { margin-left: auto; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.check-list output { margin-inline-start: auto; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
 
 .form-grid { display: flex; flex-direction: column; gap: 7px; margin-top: 6px; }
 .form-grid label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
@@ -244,18 +244,22 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 }
 .name-box input {
   width: 190px;
+  min-width: 0;
   height: 32px;
-  padding: 0 4px 0 10px;
+  padding: 0;
+  padding-inline: 10px 4px;
   border: 0;
   outline: 0;
   background: none;
 }
-.name-box span { padding-right: 10px; color: var(--muted); font-size: 13px; }
+.name-box span { padding-inline-end: 10px; color: var(--muted); font-size: 13px; }
 
 .subtab-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   padding: 0 20px;
   border-bottom: 1px solid var(--line);
   background: var(--surface);
@@ -269,6 +273,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   color: var(--muted);
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .subtab.active { color: var(--accent); border-bottom-color: var(--accent); }
 .subtab:hover:not(.active) { color: var(--text); }
@@ -362,7 +367,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 
 /* ----------------------------------------------------------- artifacts grid */
 .artifacts-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
-.artifacts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.artifacts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 14px; }
 .artifact-card {
   display: flex;
   flex-direction: column;

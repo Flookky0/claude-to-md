@@ -48,8 +48,10 @@ export function triggerDownload(blob, fileName) {
   anchor.style.display = 'none';
   (document.body ?? document.documentElement)?.append(anchor);
   anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  setTimeout(() => {
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  }, 60_000);
 }
 
 export async function buildSingleChatZip(chat, url, baseName, options) {

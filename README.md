@@ -21,8 +21,8 @@
 2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and select the folder containing `manifest.json`.
 
 ### Firefox
-1. Download the Firefox `.zip` from **Releases** (or copy `manifest.firefox.json` over `manifest.json` in a downloaded folder).
-2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `manifest.json` (or install the Firefox `.zip`). Grant access to `https://claude.ai/*` when prompted.
+1. Download the Firefox `.zip` from **Releases** and unzip it into a temporary folder (or copy the repo into a separate folder and replace `manifest.json` with `manifest.firefox.json`).
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `manifest.json` (unsigned `.zip` builds load as temporary add-ons unless signed). Grant access to `https://claude.ai/*` when prompted.
 
 ---
 

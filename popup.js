@@ -35,7 +35,7 @@ let loadingTab = null;
 
 // If the tab moves to another page while we read it, the browser may never answer. Start over.
 getExt().tabs.onUpdated.addListener((tabId, change) => {
-  if (tabId === loadingTab && change.status === 'loading' && change.url) load();
+  if (tabId === loadingTab && (change.status === 'loading' || Boolean(change.url))) load();
 });
 
 async function load() {
@@ -47,13 +47,18 @@ async function load() {
     if (current !== attempt) return;
     return showMessage(
       'Allow access to claude.ai',
-      'Grant permission to read claude.ai tabs so this extension can export your chats, or import a JSON archive in Studio.',
+      'Grant permission to read claude.ai tabs (or open Studio, which stays open during the prompt).',
       {
         label: 'Grant access',
         run: async () => {
-          if (await requestClaudeHostPermission()) load();
+          if (await requestClaudeHostPermission()) {
+            load();
+          } else {
+            $('message-text').textContent = 'Access was not granted. Click "Grant access" again, or open Studio to grant access or import JSON.';
+          }
         },
       },
+      { label: 'Open Studio', run: () => openStudio({ mode: 'batch' }) },
       { label: 'Import JSON', run: () => openStudio({ mode: 'import' }) }
     );
   }
@@ -90,7 +95,8 @@ async function load() {
       target: { tabId: tab.id },
       files: ['read-chat.js'],
     });
-    result = executed?.[0]?.result;
+    const first = executed?.[0];
+    result = first?.error ? { ok: false, code: 'unexpected' } : first?.result;
   } catch {
     result = { ok: false, code: 'page' };
   }
@@ -162,7 +168,11 @@ function showFailure({ code, status, page, projectId }, tabId) {
 }
 
 function showMessage(title, text = '', action = null, secondary = null, link = null) {
-  const focusWasInReady = Boolean(document.activeElement && $('ready').contains(document.activeElement));
+  const active = document.activeElement;
+  const focusWasInteractive = Boolean(
+    active &&
+    ($('ready').contains(active) || ($('message').contains(active) && active !== $('message')))
+  );
   $('ready').hidden = true;
   $('message').hidden = false;
   $('message-title').textContent = title;
@@ -183,7 +193,7 @@ function showMessage(title, text = '', action = null, secondary = null, link = n
   linkBtn.onclick = link ? link.run : null;
   if (link) linkBtn.textContent = link.label;
 
-  if (focusWasInReady) (action ? primaryBtn : $('message')).focus();
+  if (focusWasInteractive) (action ? primaryBtn : $('message')).focus();
 }
 
 // ------------------------------------------------------------- ready to save

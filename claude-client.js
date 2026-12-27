@@ -57,8 +57,11 @@ export async function execInTab(tabId, func, args = []) {
       func,
       args,
     });
-    const result = results?.[0]?.result;
-    return result ?? { ok: false, code: 'tab-unavailable' };
+    const first = results?.[0];
+    if (first?.error) {
+      return { ok: false, code: 'unexpected', message: String(first.error?.message || first.error) };
+    }
+    return first?.result ?? { ok: false, code: 'tab-unavailable' };
   } catch (error) {
     return { ok: false, code: 'tab-unavailable', message: error?.message || 'Tab execution failed' };
   }

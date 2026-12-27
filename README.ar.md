@@ -21,8 +21,8 @@
 2. افتح `chrome://extensions`، وفعّل **وضع المطوّر (Developer mode)**، واضغط **Load unpacked** واختر المجلد المحتوي على `manifest.json`.
 
 ### Firefox
-1. نزّل أرشيف فايرفوكس `.zip` من صفحة **Releases** (أو انسخ `manifest.firefox.json` ليحل محل `manifest.json` في المجلد المحمّل).
-2. افتح `about:debugging#/runtime/this-firefox`، واضغط **Load Temporary Add-on…**، واختر `manifest.json` (أو ثبّت ملف فايرفوكس `.zip`). وامنح صلاحية الوصول إلى `https://claude.ai/*` عند الطلب.
+1. نزّل أرشيف فايرفوكس `.zip` من صفحة **Releases** وفك ضغطه في مجلد (أو انسخ ملفات المشروع لمجلد منفصل واستبدل `manifest.json` بملف `manifest.firefox.json`).
+2. افتح `about:debugging#/runtime/this-firefox`، واضغط **Load Temporary Add-on…**، واختر `manifest.json` (الحزم غير الموقّعة تُحمّل مؤقتاً عبر `about:debugging`). وامنح صلاحية الوصول إلى `https://claude.ai/*` عند الطلب.
 
 ---
 

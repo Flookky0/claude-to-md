@@ -18,11 +18,15 @@ function assertStrictCspHtml(html, fileName) {
   assert.doesNotMatch(html, /javascript:/i, `${fileName} must not contain javascript: URLs`);
 }
 
-test('manifest.json and manifest.firefox.json are valid MV3 with matching versions, minimal permissions, and existing assets', () => {
+test('manifest.json and manifest.firefox.json are valid MV3 with matching versions, shared metadata, minimal permissions, and existing assets', () => {
   const chromeManifest = JSON.parse(readFileSync(resolve(ROOT, 'manifest.json'), 'utf8'));
   const firefoxManifest = JSON.parse(readFileSync(resolve(ROOT, 'manifest.firefox.json'), 'utf8'));
 
   assert.equal(chromeManifest.version, firefoxManifest.version);
+  assert.equal(chromeManifest.name, firefoxManifest.name);
+  assert.equal(chromeManifest.description, firefoxManifest.description);
+  assert.deepEqual(chromeManifest.content_security_policy, firefoxManifest.content_security_policy);
+  assert.deepEqual(chromeManifest.action, firefoxManifest.action);
   assert.equal(chromeManifest.browser_specific_settings, undefined);
   assert.equal(firefoxManifest.minimum_chrome_version, undefined);
   assert.ok(firefoxManifest.browser_specific_settings?.gecko?.id);
@@ -39,9 +43,13 @@ test('manifest.json and manifest.firefox.json are valid MV3 with matching versio
     }
   }
 
-  for (const jsName of ['claude-client.js', 'popup.js', 'studio.js']) {
+  for (const jsName of ['claude-client.js', 'popup.js', 'studio.js', 'ui-shared.js', 'read-chat.js']) {
     const js = readFileSync(resolve(ROOT, jsName), 'utf8');
-    assert.doesNotMatch(js, /\bchrome\.(?:tabs|scripting|runtime|permissions)\b/, `${jsName} should use getExt() instead of raw chrome.*`);
+    assert.doesNotMatch(
+      js,
+      /\b(?:chrome|browser)\.(?:tabs|scripting|runtime|permissions|downloads|storage)\b/,
+      `${jsName} should use getExt() instead of raw chrome.*/browser.*`
+    );
   }
 });
 

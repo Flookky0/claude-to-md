@@ -61,26 +61,30 @@ jobs:
           tag = os.environ["TAG_NAME"]
           version = tag[1:] if tag.startswith("v") else tag
 
-          # Package runtime extension files cleanly for Chrome and Firefox.
-          excluded_roots = {"tests"}
-          excluded_files = {
-              "package.json",
-              "package-lock.json",
-              "README.md",
-              "README.ar.md",
-              "CHANGELOG.md",
-              "manifest.firefox.json",
-          }
-
-          runtime_files = []
-          for path in sorted(pathlib.Path(".").rglob("*")):
-              if not path.is_file():
-                  continue
-              if any(part.startswith(".") for part in path.parts):
-                  continue
-              if path.parts[0] in excluded_roots or path.name in excluded_files:
-                  continue
-              runtime_files.append(path)
+          # Package an explicit allowlist of runtime extension files cleanly for Chrome and Firefox.
+          runtime_paths = [
+              "LICENSE",
+              "claude-client.js",
+              "converter.js",
+              "manifest.json",
+              "markdown-render.js",
+              "popup.css",
+              "popup.html",
+              "popup.js",
+              "read-chat.js",
+              "studio.css",
+              "studio.html",
+              "studio.js",
+              "ui-shared.js",
+              "zip.js",
+              "icons/16.png",
+              "icons/32.png",
+              "icons/48.png",
+              "icons/128.png",
+          ]
+          runtime_files = [pathlib.Path(p) for p in runtime_paths]
+          for p in runtime_files:
+              assert p.is_file(), f"Missing runtime file: {p}"
 
           chrome_zip = f"/tmp/claude-to-md-{tag}-chrome.zip"
           with zipfile.ZipFile(chrome_zip, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -104,7 +108,10 @@ jobs:
                   assert "manifest.firefox.json" not in names, f"manifest.firefox.json leaked into {zip_path}"
                   manifest_data = json.loads(zf.read("manifest.json").decode("utf-8"))
                   if is_firefox:
-                      assert "browser_specific_settings" in manifest_data, "gecko settings missing from Firefox archive"
+                      gecko = manifest_data.get("browser_specific_settings", {}).get("gecko", {})
+                      assert gecko.get("id"), "gecko.id missing from Firefox archive"
+                      assert "minimum_chrome_version" not in manifest_data, "minimum_chrome_version leaked into Firefox archive"
+                      assert gecko.get("data_collection_permissions", {}).get("required") == ["none"], "data_collection_permissions missing"
                   else:
                       assert "browser_specific_settings" not in manifest_data, "gecko settings leaked into Chrome archive"
                   print(f"Built {zip_path} with {len(names)} files")

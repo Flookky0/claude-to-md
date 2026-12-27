@@ -60,6 +60,9 @@ let batchCancelFlag = false;
 let isBatchExporting = false;
 let isLoadingCatalog = false;
 let catalogTruncated = false;
+let hostPermissionGranted = true;
+let pendingRequestedChat = null;
+let pendingAutoExportAll = false;
 let failedExports = [];
 let inspectSeq = 0;
 let catalogLoadPromise = null;
@@ -146,7 +149,9 @@ initTablist(subtabs, (btn) => setSubtab(btn.dataset.subtab));
 // ------------------------------------------------------------ connection bar
 
 async function ensureClaudeTab() {
-  if (!(await hasClaudeHostPermission())) {
+  const permitted = await hasClaudeHostPermission();
+  hostPermissionGranted = permitted;
+  if (!permitted) {
     claudeTabId = null;
     if (catalogSource !== 'local') {
       updateConnPill('warn', 'claude.ai access needed');
@@ -177,14 +182,49 @@ function updateConnPill(kind, text) {
   pill.textContent = text;
 }
 
-$('connect-btn').addEventListener('click', async () => {
-  if (!(await hasClaudeHostPermission())) {
-    const granted = await requestClaudeHostPermission();
-    if (!granted) return;
+async function resumePendingLiveAction() {
+  if (pendingAutoExportAll) {
+    await exportAllConversations();
+    return;
+  }
+  if (pendingRequestedChat && !$('view-inspector').hidden) {
+    await tryLoadRequestedChat(pendingRequestedChat.chatId, pendingRequestedChat.shareId);
+    return;
   }
   const tab = await ensureClaudeTab();
-  if (tab) loadLiveCatalog();
+  if (tab && !$('view-batch').hidden) await loadLiveCatalog();
+}
+
+$('connect-btn').addEventListener('click', async () => {
+  // Call requestClaudeHostPermission synchronously before any await to preserve Firefox's user gesture.
+  if (!hostPermissionGranted) {
+    const granted = await requestClaudeHostPermission();
+    hostPermissionGranted = granted;
+    if (!granted) {
+      updateConnPill('warn', 'claude.ai access denied');
+      if (!$('view-batch').hidden) {
+        $('batch-message').hidden = false;
+        $('batch-message').textContent = 'Access to claude.ai was not granted. Click "Grant access" above to retry, or import a local JSON file.';
+      }
+      return;
+    }
+    await resumePendingLiveAction();
+    return;
+  }
+  const tab = await ensureClaudeTab();
+  if (tab) await resumePendingLiveAction();
   else getExt().tabs.create({ url: 'https://claude.ai/recents' });
+});
+
+const permApi = getExt()?.permissions;
+permApi?.onAdded?.addListener(async () => {
+  if (!(await hasClaudeHostPermission())) return;
+  hostPermissionGranted = true;
+  await resumePendingLiveAction();
+});
+permApi?.onRemoved?.addListener(async () => {
+  hostPermissionGranted = await hasClaudeHostPermission();
+  await ensureClaudeTab();
 });
 
 // --------------------------------------------------------- inspector controls
@@ -292,18 +332,20 @@ window.addEventListener('storage', (e) => {
 
 // ------------------------------------------------------------ chat loading
 
-function showInspectorEmpty(title, desc, retryFn = null) {
+function showInspectorEmpty(title, desc, retryFn = null, retryLabel = 'Try again') {
   $('inspector-shell').hidden = true;
   $('inspector-empty').hidden = false;
   $('empty-title').textContent = title;
   $('empty-desc').textContent = desc;
   const retryBtn = $('empty-retry');
   retryBtn.hidden = !retryFn;
+  retryBtn.textContent = retryLabel;
   retryBtn.onclick = retryFn;
   $('empty-browse').className = retryFn ? 'secondary' : 'primary';
 }
 
 function loadChatIntoInspector(chat, url, orgId = null, untrusted = false) {
+  pendingRequestedChat = null;
   currentSource = { chat, url, orgId, untrusted };
   activeLeafUuid = chat.current_leaf_message_uuid ?? null;
   selectedTurnUuids = null;
@@ -757,6 +799,13 @@ $('batch-org').addEventListener('change', () => {
 $('batch-refresh').addEventListener('click', async () => {
   if (isBatchExporting || isLoadingCatalog) return;
   if (catalogSource === 'local') {
+    if (!(await hasClaudeHostPermission())) {
+      await ensureClaudeTab();
+      updateConnPill('ok', `Local JSON (${libraryChats.length})`);
+      $('batch-message').hidden = false;
+      $('batch-message').textContent = 'claude.ai access not granted — keeping loaded local JSON chats.';
+      return;
+    }
     const tab = await findClaudeTab(claudeTabId);
     if (!tab) {
       updateConnPill('ok', `Local JSON (${libraryChats.length})`);
@@ -935,7 +984,11 @@ async function resolveFullChat(row, cacheResult = true) {
   }
   const tab = await ensureClaudeTab();
   if (!tab) {
-    const err = new Error('No claude.ai tab open');
+    const err = new Error(
+      hostPermissionGranted
+        ? 'No claude.ai tab open'
+        : 'claude.ai access needed — click "Grant access" above'
+    );
     err.code = 'tab-unavailable';
     err.fatal = true;
     throw err;
@@ -994,6 +1047,7 @@ async function exportAllConversations() {
     const loaded = await loadLiveCatalog();
     if (!loaded) return;
   }
+  pendingAutoExportAll = false;
   if (!libraryChats.length) {
     $('batch-message').hidden = false;
     $('batch-message').textContent = 'No conversations found to export.';
@@ -1012,6 +1066,7 @@ async function runBatchExport(overrideRows = null) {
   const failureNotes = [];
   let consecutiveRateLimits = 0;
 
+  const focusWasOnExport = document.activeElement === $('batch-export') || document.activeElement === $('batch-export-all');
   $('batch-progress').hidden = false;
   $('retry-failed').hidden = true;
   $('batch-cancel').hidden = false;
@@ -1020,6 +1075,7 @@ async function runBatchExport(overrideRows = null) {
   $('progress-bar').max = targets.length;
   $('progress-bar').value = 0;
   updateSelectionSummary();
+  if (focusWasOnExport) $('batch-cancel').focus();
 
   const isZip = $('batch-mode').value === 'zip';
   const byProject = $('batch-folders').value === 'project';
@@ -1200,6 +1256,8 @@ async function importJsonFile(file) {
 
     catalogLoadSeq++;
     isLoadingCatalog = false;
+    pendingAutoExportAll = false;
+    pendingRequestedChat = null;
     catalogSource = 'local';
     catalogTruncated = false;
     orgs = [];
@@ -1208,6 +1266,7 @@ async function importJsonFile(file) {
     chatCache.clear();
     resetBatchProgress();
     updateBatchWarning();
+    $('connect-btn').hidden = true;
     updateConnPill('ok', `Local JSON (${res.chats.length})`);
 
     libraryChats = res.chats.map((c) => ({
@@ -1281,6 +1340,7 @@ async function init() {
 
   if (mode === 'batch' || autoExport === 'all') {
     if (autoExport === 'all') {
+      pendingAutoExportAll = true;
       await exportAllConversations();
     } else {
       setView('batch');
@@ -1318,9 +1378,24 @@ async function init() {
 }
 
 async function tryLoadRequestedChat(chatId, shareId) {
+  pendingRequestedChat = { chatId, shareId };
   showInspectorEmpty('Loading chat…', 'Fetching conversation from claude.ai…');
   const tab = await ensureClaudeTab();
   if (!tab) {
+    if (!hostPermissionGranted) {
+      showInspectorEmpty(
+        'Allow access to claude.ai',
+        'Grant permission to read claude.ai tabs so Studio can fetch this chat, or import a local JSON archive.',
+        async () => {
+          if (await requestClaudeHostPermission()) {
+            hostPermissionGranted = true;
+            await tryLoadRequestedChat(chatId, shareId);
+          }
+        },
+        'Grant access'
+      );
+      return;
+    }
     showInspectorEmpty(
       'Could not connect to claude.ai',
       'Make sure a claude.ai tab is open and signed in, then try again or browse your library.',

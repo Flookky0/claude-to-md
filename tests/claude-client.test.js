@@ -10,20 +10,26 @@ import {
   requestClaudeHostPermission,
 } from '../claude-client.js';
 
-function withMockBrowserGlobals(mockFetch, cookie = '', mockChrome = null, mockBrowser = undefined) {
+function withMockBrowserGlobals(mockFetch, cookie = '', mockChrome = undefined, mockBrowser = undefined) {
   const prevFetch = globalThis.fetch;
   const prevDoc = globalThis.document;
+  const hasPrevChrome = 'chrome' in globalThis;
   const prevChrome = globalThis.chrome;
+  const hasPrevBrowser = 'browser' in globalThis;
   const prevBrowser = globalThis.browser;
   globalThis.fetch = mockFetch;
   globalThis.document = { cookie };
-  if (mockChrome) globalThis.chrome = mockChrome;
-  if (mockBrowser !== undefined) globalThis.browser = mockBrowser;
+  if (mockChrome === undefined) delete globalThis.chrome;
+  else globalThis.chrome = mockChrome;
+  if (mockBrowser === undefined) delete globalThis.browser;
+  else globalThis.browser = mockBrowser;
   return () => {
     globalThis.fetch = prevFetch;
     globalThis.document = prevDoc;
-    globalThis.chrome = prevChrome;
-    globalThis.browser = prevBrowser;
+    if (hasPrevChrome) globalThis.chrome = prevChrome;
+    else delete globalThis.chrome;
+    if (hasPrevBrowser) globalThis.browser = prevBrowser;
+    else delete globalThis.browser;
   };
 }
 
@@ -252,17 +258,37 @@ test('pageFetchConversation falls back to org discovery on stale orgId and findC
   }
 });
 
-test('getExt, hasClaudeHostPermission, and requestClaudeHostPermission support Firefox browser API and Chrome fallback', async () => {
+test('getExt, hasClaudeHostPermission, requestClaudeHostPermission, and execInTab handle browser/chrome differences and InjectionResult.error', async () => {
+  const calls = [];
   const browserMock = {
     permissions: {
-      contains: async ({ origins }) => origins.includes('https://claude.ai/*') && false,
-      request: async () => true,
+      contains: async (args) => {
+        calls.push(['browser.contains', args]);
+        assert.deepEqual(args, { origins: ['https://claude.ai/*'] });
+        return false;
+      },
+      request: async (args) => {
+        calls.push(['browser.request', args]);
+        assert.deepEqual(args, { origins: ['https://claude.ai/*'] });
+        return true;
+      },
+    },
+    scripting: {
+      executeScript: async () => [{ frameId: 0, error: new Error('Cannot structured-clone result') }],
     },
   };
   const chromeMock = {
     permissions: {
-      contains: async () => true,
-      request: async () => false,
+      contains: async (args) => {
+        calls.push(['chrome.contains', args]);
+        assert.deepEqual(args, { origins: ['https://claude.ai/*'] });
+        return true;
+      },
+      request: async (args) => {
+        calls.push(['chrome.request', args]);
+        assert.deepEqual(args, { origins: ['https://claude.ai/*'] });
+        return false;
+      },
     },
   };
 
@@ -271,6 +297,9 @@ test('getExt, hasClaudeHostPermission, and requestClaudeHostPermission support F
     assert.equal(getExt(), browserMock);
     assert.equal(await hasClaudeHostPermission(), false);
     assert.equal(await requestClaudeHostPermission(), true);
+    const errRes = await execInTab(5, () => ({ ok: true }));
+    assert.equal(errRes.ok, false);
+    assert.equal(errRes.code, 'unexpected');
   } finally {
     restoreBrowser();
   }
@@ -283,4 +312,33 @@ test('getExt, hasClaudeHostPermission, and requestClaudeHostPermission support F
   } finally {
     restoreChromeOnly();
   }
+
+  const throwingPerms = {
+    permissions: {
+      contains: async () => { throw new Error('Permission API failure'); },
+      request: async () => { throw new Error('permissions.request may only be called from a user input handler'); },
+    },
+  };
+  const restoreThrowing = withMockBrowserGlobals(async () => ({}), '', throwingPerms, undefined);
+  try {
+    assert.equal(await hasClaudeHostPermission(), false);
+    assert.equal(await requestClaudeHostPermission(), false);
+  } finally {
+    restoreThrowing();
+  }
+
+  const restoreAbsent = withMockBrowserGlobals(async () => ({}), '', {}, undefined);
+  try {
+    assert.equal(await hasClaudeHostPermission(), true);
+    assert.equal(await requestClaudeHostPermission(), false);
+  } finally {
+    restoreAbsent();
+  }
+
+  assert.deepEqual(calls.map(([name]) => name), [
+    'browser.contains',
+    'browser.request',
+    'chrome.contains',
+    'chrome.request',
+  ]);
 });

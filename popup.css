@@ -73,6 +73,7 @@ h1 {
 #message-text:empty { display: none; }
 .message-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .message-actions button { max-width: 100%; }
+.message-actions .secondary { flex: 1 1 auto; }
 .message-actions:has(> button:not([hidden])) { display: flex; }
 .message-actions:not(:has(> button:not([hidden]))) { display: none; }
 .message-footer { margin-top: 10px; font-size: 13px; color: var(--muted); }
