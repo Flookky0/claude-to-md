@@ -36,6 +36,7 @@
       <div class="empty-actions">
         <button id="empty-retry" class="primary" hidden>Try again</button>
         <button id="empty-browse" class="primary">Browse claude.ai library</button>
+        <button id="empty-export-all" class="secondary">Export all chats</button>
         <button id="empty-import" class="secondary">Import JSON file</button>
       </div>
     </div>
@@ -199,6 +200,7 @@
         <label class="chip-check"><input id="batch-index" type="checkbox" checked><span>_index.md</span></label>
         <label class="chip-check"><input id="batch-artifacts" type="checkbox"><span>Extract artifacts</span></label>
         <button id="batch-export" class="primary" disabled>Export selected</button>
+        <button id="batch-export-all" class="secondary" disabled title="Export every conversation in this workspace or loaded archive">Export all</button>
         <button id="batch-cancel" class="secondary" hidden>Cancel</button>
       </div>
     </div>
@@ -212,6 +214,7 @@
     <progress id="progress-bar" value="0" max="100"></progress>
   </div>
 
+  <div id="batch-warning" class="batch-warning" role="status" aria-live="polite" hidden></div>
   <div id="batch-message" class="batch-message" role="status" aria-live="polite" hidden></div>
   <div id="batch-list" class="batch-list"></div>
 </main>

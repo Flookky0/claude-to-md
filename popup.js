@@ -7,8 +7,10 @@ import {
   safeFileName,
   toMarkdown,
 } from './converter.js';
+import { findClaudeTab } from './claude-client.js';
 import {
   buildSingleChatZip,
+  buildStudioQuery,
   detectPreset,
   formatBytes,
   readSaved,
@@ -44,11 +46,23 @@ async function load() {
 
   // Chrome only reveals the address of tabs this extension may read: claude.ai.
   if (!tab?.url?.startsWith('https://claude.ai/')) {
+    const claudeTab = await findClaudeTab();
+    if (current !== attempt) return;
+    if (claudeTab) {
+      return showMessage(
+        'Open a Claude chat first',
+        'Click this icon on a claude.ai chat to export it, or export all conversations from your open claude.ai tab.',
+        { label: 'Export all (.zip)', run: () => openStudio({ mode: 'batch', tabId: claudeTab.id, autoExport: 'all' }) },
+        { label: 'Open Studio', run: () => openStudio({ mode: 'batch', tabId: claudeTab.id }) },
+        { label: 'Import JSON', run: () => openStudio({ mode: 'import' }) }
+      );
+    }
     return showMessage(
       'Open a Claude chat first',
-      'Click this icon on a claude.ai tab to export directly, or open Studio to browse another tab or import a JSON archive.',
+      'Open claude.ai to export chats, or open Studio to import a local JSON archive.',
       { label: 'Go to claude.ai', run: () => chrome.tabs.create({ url: 'https://claude.ai/recents' }) },
-      { label: 'Open Studio', run: () => openStudio({ mode: 'batch' }) }
+      { label: 'Open Studio', run: () => openStudio({ mode: 'batch' }) },
+      { label: 'Import JSON', run: () => openStudio({ mode: 'import' }) }
     );
   }
 
@@ -83,16 +97,18 @@ function showFailure({ code, status, page, projectId }, tabId) {
   if (code === 'no-chat' && page === 'project') {
     return showMessage(
       'Claude project open',
-      'Open a specific chat to quick-export it, or export chats from this project in Export Studio.',
-      { label: 'Export project in Studio', run: () => openStudio({ mode: 'batch', tabId, projectId }) },
+      'Open a specific chat to quick-export it, or export this project or all chats in Export Studio.',
+      { label: 'Export project', run: () => openStudio({ mode: 'batch', tabId, projectId }) },
+      { label: 'Export all (.zip)', run: () => openStudio({ mode: 'batch', tabId, autoExport: 'all' }) },
       { label: 'Import JSON', run: () => openStudio({ mode: 'import' }) }
     );
   }
   if (code === 'no-chat') {
     return showMessage(
       'No saved chat in this tab',
-      'Open a chat from your history, or browse and batch-export your chats in Studio. (Incognito chats aren’t saved by Claude.)',
-      { label: 'Browse & batch export', run: () => openStudio({ mode: 'batch', tabId }) },
+      'Export all saved conversations in one click, browse in Studio, or open a chat from your history. (Incognito chats aren’t saved by Claude.)',
+      { label: 'Export all (.zip)', run: () => openStudio({ mode: 'batch', tabId, autoExport: 'all' }) },
+      { label: 'Open Studio', run: () => openStudio({ mode: 'batch', tabId }) },
       { label: 'Import JSON', run: () => openStudio({ mode: 'import' }) }
     );
   }
@@ -128,23 +144,29 @@ function showFailure({ code, status, page, projectId }, tabId) {
   return showMessage('Couldn’t read this page', 'Reload the Claude tab, then try again.', retry);
 }
 
-function showMessage(title, text = '', action = null, secondary = null) {
+function showMessage(title, text = '', action = null, secondary = null, link = null) {
+  const focusWasInReady = Boolean(document.activeElement && $('ready').contains(document.activeElement));
   $('ready').hidden = true;
   $('message').hidden = false;
   $('message-title').textContent = title;
   $('message-text').textContent = text;
   const primaryBtn = $('message-action');
   primaryBtn.hidden = !action;
-  if (action) {
-    primaryBtn.textContent = action.label;
-    primaryBtn.onclick = action.run;
-  }
+  primaryBtn.onclick = action ? action.run : null;
+  if (action) primaryBtn.textContent = action.label;
+
   const secBtn = $('message-secondary');
   secBtn.hidden = !secondary;
-  if (secondary) {
-    secBtn.textContent = secondary.label;
-    secBtn.onclick = secondary.run;
-  }
+  secBtn.onclick = secondary ? secondary.run : null;
+  if (secondary) secBtn.textContent = secondary.label;
+
+  const footer = $('message-footer');
+  const linkBtn = $('message-link');
+  footer.hidden = !link;
+  linkBtn.onclick = link ? link.run : null;
+  if (link) linkBtn.textContent = link.label;
+
+  if (focusWasInReady) (action ? primaryBtn : $('message')).focus();
 }
 
 // ------------------------------------------------------------- ready to save
@@ -275,16 +297,16 @@ function openStudio(params = {}) {
     }
   }
 
-  const qs = new URLSearchParams();
-  if (params.mode) qs.set('mode', params.mode);
-  if (passedHandoff) qs.set('handoff', handoffKey);
-  if (params.tabId ?? source?.tabId) qs.set('tab', String(params.tabId ?? source.tabId));
-  if (params.projectId) qs.set('project', params.projectId);
-  if (params.mode !== 'batch' && params.mode !== 'import' && source) {
-    if (source.kind === 'share') qs.set('share', source.id);
-    else if (source.id) qs.set('chat', source.id);
-    if (source.orgId) qs.set('org', source.orgId);
-  }
+  const qs = buildStudioQuery({
+    mode: params.mode,
+    autoExport: params.autoExport,
+    handoffKey: passedHandoff ? handoffKey : null,
+    tabId: params.tabId ?? source?.tabId,
+    projectId: params.projectId,
+    orgId: source?.orgId,
+    kind: source?.kind,
+    id: source?.id,
+  });
 
   const url = chrome.runtime.getURL(`studio.html${qs.toString() ? `?${qs}` : ''}`);
   chrome.tabs.create({ url });
@@ -293,5 +315,6 @@ function openStudio(params = {}) {
 $('open-studio').addEventListener('click', () => openStudio());
 $('preview-btn').addEventListener('click', () => openStudio());
 $('batch-btn').addEventListener('click', () => openStudio({ mode: 'batch' }));
+$('export-all').addEventListener('click', () => openStudio({ mode: 'batch', autoExport: 'all' }));
 
 load();

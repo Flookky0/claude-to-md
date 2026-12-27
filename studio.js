@@ -6,7 +6,6 @@ import {
   collectCreationItems,
   countContents,
   deduplicatePath,
-  inline,
   listBranches,
   listTurns,
   normalizeImportedChats,
@@ -18,7 +17,9 @@ import { renderMarkdown } from './markdown-render.js';
 import {
   buildSingleChatZip,
   detectPreset,
+  formatBatchIndexRow,
   formatBytes,
+  planBatchChatPaths,
   readSaved,
   saveJson,
   triggerDownload,
@@ -49,8 +50,13 @@ const MAX_CACHED_CHATS = 40;
 const chatCache = new Map(); // LRU-ordered map: uuid -> { chat, url }
 const selectedBatchIds = new Set();
 let batchCancelFlag = false;
+let isBatchExporting = false;
+let isLoadingCatalog = false;
+let catalogTruncated = false;
 let failedExports = [];
 let inspectSeq = 0;
+let catalogLoadPromise = null;
+let catalogLoadSeq = 0;
 
 function cacheGet(uuid) {
   if (!chatCache.has(uuid)) return null;
@@ -91,7 +97,7 @@ function initTablist(buttons, onActivate) {
   });
 }
 
-function setView(view) {
+function setView(view, { autoLoad = true } = {}) {
   const isInspector = view === 'inspector';
   $('view-inspector').hidden = !isInspector;
   $('view-batch').hidden = isInspector;
@@ -99,13 +105,17 @@ function setView(view) {
   $('tab-inspector').tabIndex = isInspector ? 0 : -1;
   $('tab-batch').setAttribute('aria-selected', String(!isInspector));
   $('tab-batch').tabIndex = isInspector ? -1 : 0;
-  if (!isInspector && catalogSource === 'none') loadLiveCatalog();
+  if (!isInspector) {
+    syncBatchModeControls();
+    if (autoLoad && catalogSource === 'none' && !catalogLoadPromise) loadLiveCatalog();
+  }
 }
 
 const topTabs = [$('tab-inspector'), $('tab-batch')];
 for (const btn of topTabs) btn.addEventListener('click', () => setView(btn.dataset.view));
 initTablist(topTabs, (btn) => setView(btn.dataset.view));
 $('empty-browse').addEventListener('click', () => setView('batch'));
+$('empty-export-all').addEventListener('click', () => exportAllConversations());
 $('empty-import').addEventListener('click', () => $('import-input').click());
 
 function setSubtab(name) {
@@ -206,6 +216,7 @@ for (const box of optCheckboxes) {
     const key = box.dataset.opt;
     options[key] = box.checked;
     saveJson('options', options);
+    if (key === 'creations') syncBatchModeControls();
     if (TURN_AFFECTING_OPTS.has(key)) populateTurnList();
     renderInspectorOutput();
   });
@@ -241,8 +252,21 @@ $('opt-preset').addEventListener('change', () => {
   if (!preset) return;
   Object.assign(options, preset);
   saveJson('options', options);
+  syncBatchModeControls();
   populateTurnList();
   renderInspectorOutput();
+});
+
+window.addEventListener('storage', (e) => {
+  if (e.key !== 'options') return;
+  Object.assign(options, DEFAULTS, readSaved('options'));
+  syncBatchModeControls();
+  if (currentSource) {
+    populateTurnList();
+    renderInspectorOutput();
+  } else {
+    syncInspectorControls();
+  }
 });
 
 // ------------------------------------------------------------ chat loading
@@ -255,6 +279,7 @@ function showInspectorEmpty(title, desc, retryFn = null) {
   const retryBtn = $('empty-retry');
   retryBtn.hidden = !retryFn;
   retryBtn.onclick = retryFn;
+  $('empty-browse').className = retryFn ? 'secondary' : 'primary';
 }
 
 function loadChatIntoInspector(chat, url, orgId = null, untrusted = false) {
@@ -499,6 +524,7 @@ $('doc-filename').addEventListener('keydown', (event) => {
 
 $('btn-download-zip').addEventListener('click', async () => {
   if (!currentSource) return;
+  const btn = $('btn-download-zip');
   const baseName = safeFileName($('doc-filename').value.replace(/\.(md|zip)$/i, ''));
   const bundleOpts = {
     ...options,
@@ -506,24 +532,43 @@ $('btn-download-zip').addEventListener('click', async () => {
     selectedUuids: selectedTurnUuids,
     untrusted: currentSource.untrusted,
   };
-  const { blob, fileCount } = await buildSingleChatZip(currentSource.chat, currentSource.url, baseName, bundleOpts);
-  triggerDownload(blob, `${baseName}.zip`);
-  setStatus(`Saved ${baseName}.zip (${fileCount} files)`);
+  btn.disabled = true;
+  setStatus('Building archive…');
+  try {
+    const { blob, fileCount } = await buildSingleChatZip(currentSource.chat, currentSource.url, baseName, bundleOpts);
+    triggerDownload(blob, `${baseName}.zip`);
+    setStatus(`Saved ${baseName}.zip (${fileCount} files)`);
+  } catch (err) {
+    console.error(err);
+    setStatus('Could not build ZIP archive.');
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 $('btn-zip-artifacts').addEventListener('click', async () => {
   if (!currentSource) return;
+  const btn = $('btn-zip-artifacts');
   const baseName = safeFileName($('doc-filename').value.replace(/\.(md|zip)$/i, ''));
   const items = collectCreationItems(currentSource.chat, {
     ...options,
     leafUuid: activeLeafUuid,
     selectedUuids: selectedTurnUuids,
   });
-  const blob = await buildZip(
-    items.map((item) => ({ path: item.path, content: item.content, date: currentSource.chat.updated_at }))
-  );
-  triggerDownload(blob, `${baseName}-artifacts.zip`);
-  setStatus(`Saved ${items.length} artifacts in ZIP`);
+  btn.disabled = true;
+  setStatus('Building artifacts archive…');
+  try {
+    const blob = await buildZip(
+      items.map((item) => ({ path: item.path, content: item.content, date: currentSource.chat.updated_at }))
+    );
+    triggerDownload(blob, `${baseName}-artifacts.zip`);
+    setStatus(`Saved ${items.length} artifacts in ZIP`);
+  } catch (err) {
+    console.error(err);
+    setStatus('Could not build ZIP archive.');
+  } finally {
+    btn.disabled = false;
+  }
 });
 
 function setStatus(text) {
@@ -532,48 +577,103 @@ function setStatus(text) {
 
 // ------------------------------------------------------------ batch & library
 
+function resetBatchProgress() {
+  failedExports = [];
+  $('batch-progress').hidden = true;
+  $('retry-failed').hidden = true;
+}
+
+function updateBatchWarning() {
+  const banner = $('batch-warning');
+  if (catalogSource !== 'live') {
+    banner.hidden = true;
+    banner.textContent = '';
+    banner.className = 'batch-warning';
+    return;
+  }
+  const activeOrgName = orgs.find((o) => o.uuid === activeOrgId)?.name || 'Personal';
+  const parts = [];
+  if (orgs.length > 1) {
+    parts.push(`Workspace: ${activeOrgName} (${orgs.length} workspaces available — switch above to export another).`);
+  }
+  if (catalogTruncated) {
+    parts.push(`Loaded ${libraryChats.length} chats — pagination stopped early, so older conversations may be missing.`);
+  }
+  if (!parts.length) {
+    banner.hidden = true;
+    banner.textContent = '';
+    banner.className = 'batch-warning';
+    return;
+  }
+  banner.className = catalogTruncated ? 'batch-warning warn' : 'batch-warning';
+  banner.textContent = parts.join(' ');
+  banner.hidden = false;
+}
+
 async function loadLiveCatalog(requestedOrgId = activeOrgId) {
-  $('batch-message').hidden = false;
-  $('batch-message').textContent = 'Loading Claude conversations…';
-  $('batch-list').replaceChildren();
-
-  const tab = await ensureClaudeTab();
-  if (!tab) {
-    $('batch-message').textContent = 'Open claude.ai in any tab to browse your live chats, or import a local Claude conversations.json file.';
-    return;
-  }
-
-  const res = await fetchWorkspaceCatalog(tab.id, requestedOrgId);
-  if (!res?.ok) {
-    $('batch-message').textContent = res?.status === 401
-      ? 'You are signed out of claude.ai. Sign in there, then click Refresh.'
-      : `Could not load library (${res?.code || 'error'}${res?.status ? ` ${res.status}` : ''}).`;
-    return;
-  }
-
-  catalogSource = 'live';
-  orgs = res.orgs;
-  activeOrgId = res.activeOrg;
-  projects = res.projects;
-  const projectMap = new Map(projects.map((p) => [p.uuid, p.name]));
-
-  libraryChats = res.conversations.map((c) => ({
-    uuid: c.uuid,
-    name: c.name || 'Untitled chat',
-    created_at: c.created_at || '',
-    updated_at: c.updated_at || c.created_at || '',
-    project_uuid: c.project_uuid || c.project?.uuid || '',
-    project_name: c.project?.name || projectMap.get(c.project_uuid) || '',
-    is_starred: Boolean(c.is_starred),
-    model: c.model || '',
-    orgId: activeOrgId,
-  }));
-
-  populateCatalogFilters();
-  renderBatchList();
-  if (res.truncated) {
+  if (isBatchExporting) return false;
+  const seq = ++catalogLoadSeq;
+  const task = (async () => {
+    isLoadingCatalog = true;
+    catalogSource = 'none';
+    catalogTruncated = false;
+    libraryChats = [];
+    projects = [];
+    resetBatchProgress();
+    updateBatchWarning();
+    updateSelectionSummary();
     $('batch-message').hidden = false;
-    $('batch-message').textContent = `Loaded ${libraryChats.length} chats (pagination stopped early due to API limit or page cap).`;
+    $('batch-message').textContent = 'Loading Claude conversations…';
+    $('batch-list').replaceChildren();
+
+    const tab = await ensureClaudeTab();
+    if (seq !== catalogLoadSeq) return false;
+    if (!tab) {
+      $('batch-message').textContent = 'Open claude.ai in any tab to browse your live chats, or import a local Claude conversations.json file.';
+      return false;
+    }
+
+    const res = await fetchWorkspaceCatalog(tab.id, requestedOrgId);
+    if (seq !== catalogLoadSeq) return false;
+    if (!res?.ok) {
+      $('batch-message').textContent = res?.status === 401
+        ? 'You are signed out of claude.ai. Sign in there, then click Refresh.'
+        : `Could not load library (${res?.code || 'error'}${res?.status ? ` ${res.status}` : ''}).`;
+      return false;
+    }
+
+    catalogSource = 'live';
+    catalogTruncated = Boolean(res.truncated);
+    orgs = res.orgs;
+    activeOrgId = res.activeOrg;
+    projects = res.projects;
+    const projectMap = new Map(projects.map((p) => [p.uuid, p.name]));
+
+    libraryChats = res.conversations.map((c) => ({
+      uuid: c.uuid,
+      name: c.name || 'Untitled chat',
+      created_at: c.created_at || '',
+      updated_at: c.updated_at || c.created_at || '',
+      project_uuid: c.project_uuid || c.project?.uuid || '',
+      project_name: c.project?.name || projectMap.get(c.project_uuid) || '',
+      is_starred: Boolean(c.is_starred),
+      model: c.model || '',
+      orgId: activeOrgId,
+    }));
+
+    populateCatalogFilters();
+    updateBatchWarning();
+    renderBatchList();
+    return true;
+  })();
+
+  catalogLoadPromise = task;
+  try {
+    return await task;
+  } finally {
+    if (seq === catalogLoadSeq) isLoadingCatalog = false;
+    if (catalogLoadPromise === task) catalogLoadPromise = null;
+    updateSelectionSummary();
   }
 }
 
@@ -616,6 +716,9 @@ function populateCatalogFilters() {
 
   if (requestedProjectFilter && seenProj.has(requestedProjectFilter)) {
     projSelect.value = requestedProjectFilter;
+    for (const c of libraryChats) {
+      if (c.project_uuid === requestedProjectFilter) selectedBatchIds.add(c.uuid);
+    }
     requestedProjectFilter = null;
   } else if ([...projSelect.options].some((o) => o.value === prevProj)) {
     projSelect.value = prevProj;
@@ -623,11 +726,13 @@ function populateCatalogFilters() {
 }
 
 $('batch-org').addEventListener('change', () => {
+  if (isBatchExporting || isLoadingCatalog) return;
   selectedBatchIds.clear();
   loadLiveCatalog($('batch-org').value);
 });
 
 $('batch-refresh').addEventListener('click', async () => {
+  if (isBatchExporting || isLoadingCatalog) return;
   if (catalogSource === 'local') {
     const tab = await findClaudeTab(claudeTabId);
     if (!tab) {
@@ -693,6 +798,7 @@ function renderBatchList() {
     const title = row.name || 'Untitled chat';
     const cb = document.createElement('input');
     cb.type = 'checkbox';
+    cb.dataset.uuid = row.uuid;
     cb.checked = selectedBatchIds.has(row.uuid);
     cb.setAttribute('aria-label', `Select ${title}`);
     cb.addEventListener('change', () => {
@@ -704,13 +810,17 @@ function renderBatchList() {
     const titleBtn = document.createElement('button');
     titleBtn.type = 'button';
     titleBtn.className = 'batch-title-btn';
+    titleBtn.dir = 'auto';
     titleBtn.textContent = title;
+    titleBtn.disabled = isBatchExporting;
     titleBtn.addEventListener('click', () => inspectLibraryChat(row));
 
     const projEl = document.createElement('span');
     projEl.className = 'tag-pill';
-    projEl.textContent = row.project_name || (row.is_starred ? 'Starred' : 'Chat');
+    if (row.project_name && row.is_starred) projEl.textContent = `★ ${row.project_name}`;
+    else projEl.textContent = row.project_name || (row.is_starred ? 'Starred' : 'Chat');
     if (!row.project_name && !row.is_starred) projEl.style.visibility = 'hidden';
+    else projEl.title = projEl.textContent;
 
     const dateEl = document.createElement('span');
     dateEl.className = 'muted';
@@ -720,6 +830,7 @@ function renderBatchList() {
     inspectBtn.type = 'button';
     inspectBtn.className = 'secondary small';
     inspectBtn.textContent = 'Inspect';
+    inspectBtn.disabled = isBatchExporting;
     inspectBtn.addEventListener('click', () => inspectLibraryChat(row));
 
     el.append(cb, titleBtn, projEl, dateEl, inspectBtn);
@@ -729,10 +840,28 @@ function renderBatchList() {
   updateSelectionSummary();
 }
 
+function syncBatchCheckboxes() {
+  for (const cb of $('batch-list').querySelectorAll('input[type="checkbox"][data-uuid]')) {
+    cb.checked = selectedBatchIds.has(cb.dataset.uuid);
+  }
+}
+
 function updateSelectionSummary() {
   const count = selectedBatchIds.size;
+  const total = libraryChats.length;
+  const busy = isBatchExporting || isLoadingCatalog;
   $('sel-summary').textContent = `${count} selected`;
-  $('batch-export').disabled = count === 0;
+  $('batch-export').disabled = busy || count === 0;
+  $('batch-export-all').disabled = busy || total === 0;
+  $('batch-export-all').textContent = total ? `Export all (${total})` : 'Export all';
+  $('batch-refresh').disabled = busy;
+  $('batch-org').disabled = busy;
+  $('import-btn').disabled = isBatchExporting;
+  $('empty-export-all').disabled = isBatchExporting;
+  $('retry-failed').disabled = isBatchExporting;
+  for (const btn of $('batch-list').querySelectorAll('.batch-row button')) {
+    btn.disabled = isBatchExporting;
+  }
 }
 
 $('batch-search').addEventListener('input', debounce(renderBatchList, 140));
@@ -742,22 +871,28 @@ for (const id of ['batch-project', 'batch-date', 'batch-sort', 'batch-starred'])
 
 function syncBatchModeControls() {
   const isZip = $('batch-mode').value === 'zip';
+  const creationsOn = Boolean(options.creations);
   $('batch-folders').disabled = !isZip;
   $('batch-date-prefix').disabled = !isZip;
   $('batch-index').disabled = !isZip;
-  $('batch-artifacts').disabled = !isZip;
+  $('batch-artifacts').disabled = !isZip || !creationsOn;
+  $('batch-artifacts').title = creationsOn
+    ? ''
+    : 'Enable "Artifacts & files" in Inspector or Popup options to extract artifacts';
 }
 $('batch-mode').addEventListener('change', syncBatchModeControls);
 syncBatchModeControls();
 
 $('sel-all').addEventListener('click', () => {
   for (const row of filteredBatchChats()) selectedBatchIds.add(row.uuid);
-  renderBatchList();
+  syncBatchCheckboxes();
+  updateSelectionSummary();
 });
 
 $('sel-none').addEventListener('click', () => {
   selectedBatchIds.clear();
-  renderBatchList();
+  syncBatchCheckboxes();
+  updateSelectionSummary();
 });
 
 $('sel-invert').addEventListener('click', () => {
@@ -765,7 +900,8 @@ $('sel-invert').addEventListener('click', () => {
     if (selectedBatchIds.has(row.uuid)) selectedBatchIds.delete(row.uuid);
     else selectedBatchIds.add(row.uuid);
   }
-  renderBatchList();
+  syncBatchCheckboxes();
+  updateSelectionSummary();
 });
 
 async function resolveFullChat(row, cacheResult = true) {
@@ -775,9 +911,21 @@ async function resolveFullChat(row, cacheResult = true) {
     return { chat: row._fullChat, url: row._url || '', untrusted: true };
   }
   const tab = await ensureClaudeTab();
-  if (!tab) throw new Error('No claude.ai tab open');
+  if (!tab) {
+    const err = new Error('No claude.ai tab open');
+    err.code = 'tab-unavailable';
+    err.fatal = true;
+    throw err;
+  }
   const res = await fetchConversation(tab.id, { orgId: row.orgId || activeOrgId, chatId: row.uuid });
-  if (!res?.ok) throw new Error(`${res?.code || 'error'}${res?.status ? ` ${res.status}` : ''}`);
+  if (!res?.ok) {
+    const err = new Error(`${res?.code || 'error'}${res?.status ? ` ${res.status}` : ''}`);
+    err.code = res?.code;
+    err.status = res?.status;
+    err.retryAfter = res?.retryAfter ?? 0;
+    err.fatal = res?.status === 401 || res?.code === 'tab-unavailable';
+    throw err;
+  }
   const chat = row.project_name && !res.chat.project
     ? { ...res.chat, project: { name: row.project_name } }
     : res.chat;
@@ -787,12 +935,13 @@ async function resolveFullChat(row, cacheResult = true) {
 }
 
 async function inspectLibraryChat(row) {
+  if (isBatchExporting) return;
   const seq = ++inspectSeq;
   $('batch-message').hidden = false;
   $('batch-message').textContent = `Opening "${row.name}"…`;
   try {
     const { chat, url, untrusted } = await resolveFullChat(row, true);
-    if (seq !== inspectSeq) return;
+    if (seq !== inspectSeq || isBatchExporting) return;
     $('batch-message').hidden = true;
     loadChatIntoInspector(chat, url, row.orgId, untrusted);
   } catch (err) {
@@ -803,22 +952,51 @@ async function inspectLibraryChat(row) {
 }
 
 $('batch-export').addEventListener('click', () => runBatchExport());
+$('batch-export-all').addEventListener('click', () => exportAllConversations());
 $('retry-failed').addEventListener('click', () => runBatchExport(failedExports));
-$('batch-cancel').addEventListener('click', () => { batchCancelFlag = true; });
+$('batch-cancel').addEventListener('click', () => {
+  batchCancelFlag = true;
+  $('batch-cancel').disabled = true;
+  $('batch-cancel').textContent = 'Cancelling…';
+  $('progress-text').textContent = 'Cancelling after current request…';
+});
+
+async function exportAllConversations() {
+  if (isBatchExporting) return;
+  setView('batch');
+  while (catalogSource === 'none' && catalogLoadPromise) {
+    await catalogLoadPromise;
+  }
+  if (catalogSource === 'none') {
+    const loaded = await loadLiveCatalog();
+    if (!loaded) return;
+  }
+  if (!libraryChats.length) {
+    $('batch-message').hidden = false;
+    $('batch-message').textContent = 'No conversations found to export.';
+    return;
+  }
+  await runBatchExport(libraryChats);
+}
 
 async function runBatchExport(overrideRows = null) {
-  const targets = overrideRows ?? libraryChats.filter((c) => selectedBatchIds.has(c.uuid));
-  if (!targets.length) return;
+  const targets = [...(overrideRows ?? libraryChats.filter((c) => selectedBatchIds.has(c.uuid)))];
+  if (!targets.length || isBatchExporting) return;
 
+  isBatchExporting = true;
   batchCancelFlag = false;
   failedExports = [];
   const failureNotes = [];
+  let consecutiveRateLimits = 0;
+
   $('batch-progress').hidden = false;
   $('retry-failed').hidden = true;
   $('batch-cancel').hidden = false;
-  $('batch-export').disabled = true;
+  $('batch-cancel').disabled = false;
+  $('batch-cancel').textContent = 'Cancel';
   $('progress-bar').max = targets.length;
   $('progress-bar').value = 0;
+  updateSelectionSummary();
 
   const isZip = $('batch-mode').value === 'zip';
   const byProject = $('batch-folders').value === 'project';
@@ -826,6 +1004,10 @@ async function runBatchExport(overrideRows = null) {
   const includeIndex = $('batch-index').checked;
   const extractArtifacts = $('batch-artifacts').checked && options.creations;
   const stamp = new Date().toISOString().slice(0, 10);
+  const activeOrgName = catalogSource === 'live' && orgs.length > 1
+    ? orgs.find((o) => o.uuid === activeOrgId)?.name
+    : '';
+  const orgSuffix = activeOrgName ? ` from ${activeOrgName}` : '';
 
   const entries = [];
   const usedPaths = new Set();
@@ -833,121 +1015,141 @@ async function runBatchExport(overrideRows = null) {
   const mergedSections = [];
   let exportedCount = 0;
 
-  for (let i = 0; i < targets.length; i++) {
-    if (batchCancelFlag) break;
-    const row = targets[i];
-    const wasCached = Boolean(cacheGet(row.uuid) || row._fullChat);
-    $('progress-text').textContent = `Exporting ${i + 1} / ${targets.length}: ${row.name}`;
-    $('progress-bar').value = i;
+  try {
+    for (let i = 0; i < targets.length; i++) {
+      if (batchCancelFlag) break;
+      const row = targets[i];
+      const wasCached = Boolean(cacheGet(row.uuid) || row._fullChat);
+      $('progress-text').textContent = `Exporting ${i + 1} / ${targets.length}${orgSuffix}: ${row.name}`;
+      $('progress-bar').value = i;
 
-    try {
-      // Do not cache every batch chat into RAM when exporting large libraries.
-      const { chat, url, untrusted } = await resolveFullChat(row, false);
-      const chatOpts = { ...options, untrusted };
-      exportedCount++;
+      let cooldownMs = 150;
+      try {
+        // Do not cache every batch chat into RAM when exporting large libraries.
+        const { chat, url, untrusted } = await resolveFullChat(row, false);
+        if (batchCancelFlag) break;
 
-      if (!isZip) {
-        const md = toMarkdown(chat, url, { ...chatOpts, details: false, separateCreations: false });
-        const meta = options.details && (url || chat.model || chat.created_at)
-          ? `*${[chat.model, (chat.created_at || '').slice(0, 10), url].filter(Boolean).join(' · ')}*\n\n`
-          : '';
-        mergedSections.push(meta + md);
-      } else {
-        const title = chatTitle(chat);
-        const dateStr = (chat.created_at || row.created_at || '').slice(0, 10);
-        // Reserve room for deduplication suffix + "-artifacts" within 80 chars and 200 UTF-8 bytes.
-        const rawStem = datePrefix && dateStr ? `${dateStr} ${title}` : title;
-        const stemChars = Array.from(safeFileName(rawStem)).slice(0, 60);
-        const enc = new TextEncoder();
-        while (enc.encode(stemChars.join('')).length > 170) stemChars.pop();
-        const cappedStem = stemChars.join('').replace(/[. ]+$/, '') || 'Claude chat';
-        const folder = byProject && row.project_name ? `${safeFileName(row.project_name, 'Project')}/` : '';
-        const mdPath = deduplicatePath(`${folder}${cappedStem}.md`, usedPaths);
-        const mdDir = mdPath.slice(0, mdPath.lastIndexOf('/') + 1);
-        const mdStem = mdPath.slice(mdDir.length, -3);
+        consecutiveRateLimits = 0;
+        const chatOpts = { ...options, untrusted };
+        exportedCount++;
 
-        const chatArtifactsDir = extractArtifacts ? `${mdStem}-artifacts` : 'artifacts';
-        const md = toMarkdown(chat, url, {
-          ...chatOpts,
-          separateCreations: extractArtifacts,
-          creationsDir: chatArtifactsDir,
-        });
+        if (!isZip) {
+          const md = toMarkdown(chat, url, { ...chatOpts, details: false, separateCreations: false });
+          const meta = options.details && (url || chat.model || chat.created_at)
+            ? `*${[chat.model, (chat.created_at || '').slice(0, 10), url].filter(Boolean).join(' · ')}*\n\n`
+            : '';
+          mergedSections.push(meta + md);
+        } else {
+          const { title, mdPath, mdDir, chatArtifactsDir } = planBatchChatPaths(chat, row, usedPaths, {
+            byProject,
+            datePrefix,
+            extractArtifacts,
+          });
 
-        entries.push({ path: mdPath, content: md, date: chat.updated_at || chat.created_at });
+          const md = toMarkdown(chat, url, {
+            ...chatOpts,
+            separateCreations: extractArtifacts,
+            creationsDir: chatArtifactsDir,
+          });
 
-        if (extractArtifacts) {
-          const items = collectCreationItems(chat, { ...chatOpts, creationsDir: chatArtifactsDir });
-          for (const item of items) {
-            const artifactPath = deduplicatePath(`${mdDir}${item.path}`, usedPaths);
-            entries.push({ path: artifactPath, content: item.content, date: chat.updated_at || chat.created_at });
+          entries.push({ path: mdPath, content: md, date: chat.updated_at || chat.created_at });
+
+          if (extractArtifacts) {
+            const items = collectCreationItems(chat, { ...chatOpts, creationsDir: chatArtifactsDir });
+            for (const item of items) {
+              const artifactPath = deduplicatePath(`${mdDir}${item.path}`, usedPaths);
+              entries.push({ path: artifactPath, content: item.content, date: chat.updated_at || chat.created_at });
+            }
           }
+
+          const counts = countContents(chat, chatOpts);
+          indexRows.push(formatBatchIndexRow({
+            title,
+            mdPath,
+            projectName: row.project_name,
+            messageCount: counts.messages,
+            updatedAt: chat.updated_at || chat.created_at || row.updated_at || row.created_at,
+          }));
         }
-
-        const counts = countContents(chat);
-        const safeHref = mdPath.replace(/[()\s<>]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
-        const safeTitle = inline(title).replace(/\|/g, '\\|');
-        const safeProject = row.project_name ? inline(row.project_name).replace(/\|/g, '\\|') : '—';
-        indexRows.push(`| [${safeTitle}](${safeHref}) | ${safeProject} | ${counts.messages} | ${(chat.updated_at || '').slice(0, 10)} |`);
+      } catch (err) {
+        failedExports.push(row);
+        failureNotes.push(`${row.name}: ${err.message}`);
+        if (err.fatal) {
+          failedExports.push(...targets.slice(i + 1));
+          break;
+        }
+        if (err.status === 429) {
+          consecutiveRateLimits++;
+          cooldownMs = err.retryAfter > 0
+            ? Math.min(err.retryAfter * 1000, 15_000)
+            : Math.min(15_000, 1500 * consecutiveRateLimits);
+        }
       }
-    } catch (err) {
-      failedExports.push(row);
-      failureNotes.push(`${row.name}: ${err.message}`);
+
+      if (!wasCached && i + 1 < targets.length && !batchCancelFlag) {
+        await new Promise((r) => setTimeout(r, cooldownMs));
+      }
+    }
+    $('progress-bar').value = targets.length;
+
+    if (!exportedCount) {
+      $('progress-text').textContent = batchCancelFlag
+        ? 'Export cancelled.'
+        : `No chats could be exported.${failureNotes.length ? ` (${failureNotes[0]})` : ''}`;
+      $('retry-failed').hidden = failedExports.length === 0;
+      return;
     }
 
-    if (!wasCached && i + 1 < targets.length && !batchCancelFlag) {
-      await new Promise((r) => setTimeout(r, 150));
-    }
-  }
-  $('progress-bar').value = targets.length;
+    $('progress-text').textContent = `Packaging ${exportedCount} ${exportedCount === 1 ? 'chat' : 'chats'}…`;
 
-  if (!exportedCount) {
+    if (!isZip) {
+      const merged = [
+        `# Claude Chat Export (${exportedCount} conversations)`,
+        `*Exported on ${new Date().toISOString()}*`,
+        ...mergedSections,
+      ].join('\n\n---\n\n');
+      triggerDownload(new Blob([merged], { type: 'text/markdown;charset=utf-8' }), `claude-chats-${stamp}.md`);
+    } else {
+      if (includeIndex) {
+        const indexMd = [
+          '# Claude Chat Archive',
+          `Exported ${exportedCount} conversations on ${stamp}.`,
+          '',
+          '| Chat | Project | Messages | Updated |',
+          '|---|---|---:|---|',
+          ...indexRows,
+          '',
+        ].join('\n');
+        entries.unshift({ path: deduplicatePath('_index.md', usedPaths), content: indexMd });
+      }
+      const zipBlob = await buildZip(entries);
+      triggerDownload(zipBlob, `claude-chats-${stamp}.zip`);
+    }
+
+    const unit = exportedCount === 1 ? 'chat' : 'chats';
+    const truncNote = catalogTruncated ? ' — catalog was truncated' : '';
+    const failMsg = failedExports.length ? ` (${failedExports.length} failed: ${failureNotes.slice(0, 2).join('; ')})` : '';
     $('progress-text').textContent = batchCancelFlag
-      ? 'Export cancelled.'
-      : `No chats could be exported.${failureNotes.length ? ` (${failureNotes[0]})` : ''}`;
+      ? `Cancelled after exporting ${exportedCount} ${unit}${orgSuffix}${truncNote}${failMsg}.`
+      : `Done! Exported ${exportedCount} ${unit}${orgSuffix}${truncNote}${failMsg}.`;
     $('retry-failed').hidden = failedExports.length === 0;
+  } catch (err) {
+    console.error(err);
+    $('progress-text').textContent = `Could not package export: ${err?.message || 'unexpected error'}.`;
+  } finally {
+    isBatchExporting = false;
+    $('batch-cancel').disabled = false;
+    $('batch-cancel').textContent = 'Cancel';
     $('batch-cancel').hidden = true;
     updateSelectionSummary();
-    return;
   }
-
-  $('progress-text').textContent = `Packaging ${exportedCount} ${exportedCount === 1 ? 'chat' : 'chats'}…`;
-
-  if (!isZip) {
-    const merged = [
-      `# Claude Chat Export (${exportedCount} conversations)`,
-      `*Exported on ${new Date().toISOString()}*`,
-      ...mergedSections,
-    ].join('\n\n---\n\n');
-    triggerDownload(new Blob([merged], { type: 'text/markdown;charset=utf-8' }), `claude-chats-${stamp}.md`);
-  } else {
-    if (includeIndex) {
-      const indexMd = [
-        '# Claude Chat Archive',
-        `Exported ${exportedCount} conversations on ${stamp}.`,
-        '',
-        '| Chat | Project | Messages | Updated |',
-        '|---|---|---:|---|',
-        ...indexRows,
-        '',
-      ].join('\n');
-      entries.unshift({ path: deduplicatePath('_index.md', usedPaths), content: indexMd });
-    }
-    const zipBlob = await buildZip(entries);
-    triggerDownload(zipBlob, `claude-chats-${stamp}.zip`);
-  }
-
-  const failMsg = failedExports.length ? ` (${failedExports.length} failed: ${failureNotes.slice(0, 2).join('; ')})` : '';
-  $('progress-text').textContent = batchCancelFlag
-    ? `Cancelled after exporting ${exportedCount} chats${failMsg}.`
-    : `Done! Exported ${exportedCount} chats${failMsg}.`;
-  $('retry-failed').hidden = failedExports.length === 0;
-  $('batch-cancel').hidden = true;
-  updateSelectionSummary();
 }
 
 // ------------------------------------------------ local JSON / drag-and-drop
 
-$('import-btn').addEventListener('click', () => $('import-input').click());
+$('import-btn').addEventListener('click', () => {
+  if (!isBatchExporting) $('import-input').click();
+});
 $('import-input').addEventListener('change', async (e) => {
   const file = e.target.files?.[0];
   e.target.value = '';
@@ -955,10 +1157,11 @@ $('import-input').addEventListener('change', async (e) => {
 });
 
 async function importJsonFile(file) {
+  if (isBatchExporting) return;
   if (file.size > 150e6) {
+    setView('batch', { autoLoad: false });
     $('batch-message').hidden = false;
     $('batch-message').textContent = 'File is over 150 MB; split or export a smaller archive.';
-    setView('batch');
     return;
   }
 
@@ -966,17 +1169,22 @@ async function importJsonFile(file) {
     const parsed = JSON.parse(await file.text());
     const res = normalizeImportedChats(parsed);
     if (!res.ok || !res.chats.length) {
+      setView('batch', { autoLoad: false });
       $('batch-message').hidden = false;
       $('batch-message').textContent = res.error || 'No conversations found in that JSON file.';
-      setView('batch');
       return;
     }
 
+    catalogLoadSeq++;
+    isLoadingCatalog = false;
     catalogSource = 'local';
+    catalogTruncated = false;
     orgs = [];
     projects = [];
     selectedBatchIds.clear();
     chatCache.clear();
+    resetBatchProgress();
+    updateBatchWarning();
     updateConnPill('ok', `Local JSON (${res.chats.length})`);
 
     libraryChats = res.chats.map((c) => ({
@@ -998,16 +1206,16 @@ async function importJsonFile(file) {
       loadChatIntoInspector(res.chats[0], '', null, true);
       return;
     }
-    setView('batch');
+    setView('batch', { autoLoad: false });
   } catch {
+    setView('batch', { autoLoad: false });
     $('batch-message').hidden = false;
     $('batch-message').textContent = 'Could not parse JSON file.';
-    setView('batch');
   }
 }
 
 window.addEventListener('dragenter', (e) => {
-  if (!e.dataTransfer?.types?.includes('Files')) return;
+  if (isBatchExporting || !e.dataTransfer?.types?.includes('Files')) return;
   $('drop-overlay').hidden = false;
 });
 window.addEventListener('dragleave', (e) => {
@@ -1019,6 +1227,7 @@ window.addEventListener('dragover', (e) => {
 window.addEventListener('drop', async (e) => {
   e.preventDefault();
   $('drop-overlay').hidden = true;
+  if (isBatchExporting) return;
   const file = e.dataTransfer?.files?.[0];
   if (file) await importJsonFile(file);
 });
@@ -1027,20 +1236,32 @@ window.addEventListener('drop', async (e) => {
 
 async function init() {
   const mode = qs.get('mode');
+  const autoExport = qs.get('autoExport');
   const chatId = qs.get('chat');
   const shareId = qs.get('share');
   const handoffKey = qs.get('handoff');
 
+  if (autoExport) {
+    const cleanQs = new URLSearchParams(location.search);
+    cleanQs.delete('autoExport');
+    const cleanUrl = `${location.pathname}${cleanQs.toString() ? `?${cleanQs}` : ''}`;
+    try { history.replaceState(null, '', cleanUrl); } catch {}
+  }
+
   if (mode === 'import') {
-    setView('batch');
+    setView('batch', { autoLoad: false });
     await ensureClaudeTab();
     $('batch-message').hidden = false;
     $('batch-message').textContent = 'Choose or drag & drop a Claude conversations.json file to export offline.';
     return;
   }
 
-  if (mode === 'batch') {
-    setView('batch');
+  if (mode === 'batch' || autoExport === 'all') {
+    if (autoExport === 'all') {
+      await exportAllConversations();
+    } else {
+      setView('batch');
+    }
     return;
   }
 
@@ -1074,6 +1295,7 @@ async function init() {
 }
 
 async function tryLoadRequestedChat(chatId, shareId) {
+  showInspectorEmpty('Loading chat…', 'Fetching conversation from claude.ai…');
   const tab = await ensureClaudeTab();
   if (!tab) {
     showInspectorEmpty(

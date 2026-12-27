@@ -6,12 +6,15 @@
 <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-<main id="message" aria-live="polite">
+<main id="message" aria-live="polite" tabindex="-1">
   <p id="message-title">Reading this chat…</p>
   <p id="message-text"></p>
   <div class="message-actions">
     <button id="message-action" class="primary" hidden></button>
     <button id="message-secondary" class="secondary" hidden></button>
+  </div>
+  <div id="message-footer" class="message-footer" hidden>
+    <button id="message-link" class="link"></button>
   </div>
 </main>
 
@@ -63,6 +66,7 @@
     <button id="download" class="primary">Download</button>
     <button id="copy" class="secondary">Copy</button>
   </div>
+  <button id="export-all" class="secondary full-width">Export all chats (.zip)</button>
   <p id="status" role="status"></p>
   <div class="footer-links">
     <button id="preview-btn" class="link">Preview &amp; select turns</button>

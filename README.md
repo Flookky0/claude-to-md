@@ -25,7 +25,7 @@
 ## How It Works
 
 ### 1. Quick Export (Popup)
-Open any chat or shared link (`claude.ai/share/…`) on **claude.ai**, click the extension icon, and choose **Download** or **Copy**.
+Open any chat or shared link (`claude.ai/share/…`) on **claude.ai**, click the extension icon, and choose **Download**, **Copy**, or **Export all chats (.zip)** (which launches Studio to download your active workspace in one click).
 
 You can choose what to include in your file:
 - **Artifacts & created files** — saved in their final edited version, either inside the `.md` file or extracted as separate files in a `.zip`
@@ -36,9 +36,9 @@ You can choose what to include in your file:
 - **Timestamps, frontmatter & table of contents** — chat link, model, project name, dates, and optional tags
 
 ### 2. Export Studio
-Click **Studio** in the popup (or click the extension icon while browsing `/recents` or a `/project/…` page) to open the full-page workspace:
+Click **Studio** in the popup (or use the popup’s quick buttons while browsing `/recents` or a `/project/…` page) to open the full-page workspace:
 - **Preview & Select**: Inspect formatted Markdown or raw source, switch between edited branches, pick individual messages, customize speaker labels or presets (**Standard**, **Obsidian**, **Minimal**, **LLM Context**), and save individual artifacts.
-- **Batch & Project Export**: Filter your Claude history by project, date, search, or starred status and export multiple chats at once as a clean `.zip` archive (with optional `_index.md` catalog) or one merged `.md` file.
+- **Batch & Project Export**: Filter your Claude history by project, date, search, or starred status and export selected chats — or click **Export all** to export every conversation in the active workspace — as a clean `.zip` archive (with optional `_index.md` catalog) or one merged `.md` file.
 - **Offline JSON Import**: Drag and drop Claude’s official `conversations.json` export into Studio to convert chats completely offline.
 
 ---

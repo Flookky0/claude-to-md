@@ -59,7 +59,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 }
 .primary { background: var(--accent); color: var(--on-accent); }
 .primary:hover:not(:disabled) { background: var(--accent-hover); }
-.primary:disabled, .secondary:disabled { opacity: 0.5; cursor: default; }
+.primary:disabled, .secondary:disabled, select:disabled, .link-btn:disabled { opacity: 0.5; cursor: default; }
 .secondary { background: none; border-color: var(--control); }
 .secondary:hover:not(:disabled) { background: var(--hover); }
 .small { height: 30px; padding: 0 10px; font-size: 13px; font-weight: 500; }
@@ -433,14 +433,17 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .sel-controls, .bundle-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 .progress-panel { padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--hover); }
-.progress-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 13px; }
+.progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; font-size: 13px; }
+#progress-text { min-width: 0; overflow-wrap: anywhere; }
 progress { width: 100%; height: 8px; accent-color: var(--accent); }
 
+.batch-warning { padding: 8px 18px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted); font-size: 13px; }
+.batch-warning.warn { color: var(--warn); }
 .batch-message { padding: 20px 28px; text-align: center; color: var(--muted); }
 .batch-list { flex: 1; overflow-y: auto; padding: 10px 18px 24px; }
 .batch-row {
   display: grid;
-  grid-template-columns: 24px 1fr auto auto auto;
+  grid-template-columns: 24px minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 12px;
   padding: 9px 12px;
@@ -450,7 +453,8 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .batch-row:hover { background: var(--hover); }
 .batch-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent); }
 .batch-title-btn {
-  text-align: left;
+  min-width: 0;
+  text-align: start;
   border: 0;
   background: none;
   padding: 0;
@@ -459,8 +463,12 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.batch-title-btn:hover { color: var(--accent); text-decoration: underline; }
+.batch-title-btn:hover:not(:disabled) { color: var(--accent); text-decoration: underline; }
+.batch-title-btn:disabled { opacity: 0.6; cursor: default; }
 .tag-pill {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--line);
@@ -472,4 +480,8 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 @media (max-width: 860px) {
   .inspector-shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .sidebar { border-right: 0; border-bottom: 1px solid var(--line); max-height: 45vh; }
+  .batch-row { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 6px 10px; }
+  .batch-row .tag-pill { grid-column: 2; justify-self: start; }
+  .batch-row .muted { grid-column: 3; justify-self: end; font-size: 12px; }
+  .batch-row > button.small { grid-row: 1; grid-column: 3; }
 }

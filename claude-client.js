@@ -1,7 +1,7 @@
 // Runs claude.ai API queries inside an open claude.ai tab via chrome.scripting.executeScript
 // so session cookies, origin, and Cloudflare clearance work transparently.
 
-/** Find an open claude.ai tab (preferring `preferredTabId`, non-discarded, and active). */
+/** Find a non-discarded open claude.ai tab (preferring `preferredTabId` and active). */
 export async function findClaudeTab(preferredTabId = null) {
   if (preferredTabId != null) {
     try {
@@ -11,10 +11,9 @@ export async function findClaudeTab(preferredTabId = null) {
       // Tab may have been closed; fall back to querying open claude.ai tabs.
     }
   }
-  const tabs = await chrome.tabs.query({ url: 'https://claude.ai/*' });
+  const tabs = (await chrome.tabs.query({ url: 'https://claude.ai/*' })).filter((t) => !t.discarded);
   if (!tabs.length) return null;
   tabs.sort((a, b) =>
-    Number(!b.discarded) - Number(!a.discarded) ||
     Number(Boolean(b.active)) - Number(Boolean(a.active)) ||
     (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0)
   );
@@ -72,7 +71,7 @@ async function pageFetchCatalog(requestedOrgId) {
         try {
           return { ok: true, status: res.status, data: await res.json() };
         } catch {
-          return { ok: false, status: 500, retryAfter: 0, data: null };
+          return { ok: false, code: 'unexpected', status: res.status, retryAfter: 0, data: null };
         }
       }
 
@@ -90,7 +89,7 @@ async function pageFetchCatalog(requestedOrgId) {
 
   try {
     const orgsRes = await getJsonWithRetry('/api/organizations');
-    if (!orgsRes.ok) return fail('http', orgsRes.status, orgsRes.retryAfter);
+    if (!orgsRes.ok) return fail(orgsRes.code || 'http', orgsRes.status, orgsRes.retryAfter);
     const orgs = (Array.isArray(orgsRes.data) ? orgsRes.data : [])
       .filter((o) => /^[0-9a-f-]{36}$/i.test(o?.uuid))
       .map((o) => ({ uuid: o.uuid, name: o.name || 'Personal' }));
@@ -115,7 +114,7 @@ async function pageFetchCatalog(requestedOrgId) {
     let truncated = false;
 
     const first = await getJsonWithRetry(`/api/organizations/${activeOrg}/chat_conversations`);
-    if (!first.ok) return fail('http', first.status, first.retryAfter);
+    if (!first.ok) return fail(first.code || 'http', first.status, first.retryAfter);
 
     const firstBatch = extractList(first.data);
     for (const c of firstBatch) {
@@ -127,17 +126,25 @@ async function pageFetchCatalog(requestedOrgId) {
 
     // Probe pagination whenever the initial batch may be a full page (stops immediately if API ignores offset).
     if (firstBatch.length >= 20) {
-      const pageLimit = firstBatch.length;
+      let pageLimit = firstBatch.length;
+      let rawOffset = firstBatch.length;
       const maxPages = 200;
       for (let page = 0; page < maxPages; page++) {
-        const next = await getJsonWithRetry(
-          `/api/organizations/${activeOrg}/chat_conversations?offset=${conversations.length}&limit=${pageLimit}`
-        );
+        let next;
+        try {
+          next = await getJsonWithRetry(
+            `/api/organizations/${activeOrg}/chat_conversations?offset=${rawOffset}&limit=${pageLimit}`
+          );
+        } catch {
+          truncated = true;
+          break;
+        }
         if (!next.ok) {
           truncated = true;
           break;
         }
         const batch = extractList(next.data);
+        rawOffset += batch.length;
         let added = 0;
         for (const c of batch) {
           if (c?.uuid && !seen.has(c.uuid)) {
@@ -146,7 +153,18 @@ async function pageFetchCatalog(requestedOrgId) {
             added++;
           }
         }
-        if (added === 0 || batch.length < pageLimit) break;
+        if (added === 0 || batch.length === 0) {
+          if (page > 0 && batch.length >= pageLimit) truncated = true;
+          break;
+        }
+        if (batch.length < pageLimit) {
+          // If the server caps paginated responses below page 1's length (e.g. 50 vs 100), adapt and continue.
+          if (page === 0 && batch.length >= 20 && added === batch.length) {
+            pageLimit = batch.length;
+            continue;
+          }
+          break;
+        }
         if (page === maxPages - 1) truncated = true;
       }
     }
@@ -223,12 +241,6 @@ async function pageFetchConversation({ orgId, chatId, shareId }) {
       return { ok: true, chat, url: `https://claude.ai/share/${shareId}` };
     }
 
-    if (orgId && /^[0-9a-f-]{36}$/i.test(orgId)) {
-      const chat = await getWithRetry(`/api/organizations/${orgId}/chat_conversations/${chatId}?tree=True&${query}`);
-      if (!Array.isArray(chat?.chat_messages)) return fail('unexpected');
-      return { ok: true, chat, url: `https://claude.ai/chat/${chatId}`, orgId };
-    }
-
     const tried = new Set();
     const tryOrg = async (candidate) => {
       if (!/^[0-9a-f-]{36}$/i.test(candidate) || tried.has(candidate)) return null;
@@ -243,9 +255,17 @@ async function pageFetchConversation({ orgId, chatId, shareId }) {
       }
     };
 
-    const cookie = document.cookie.match(/(?:^|;\s*)lastActiveOrg=([^;]+)/)?.[1];
-    let chat = await tryOrg(cookie);
-    let resolvedOrg = chat ? cookie : null;
+    let chat = null;
+    let resolvedOrg = null;
+    if (orgId) {
+      chat = await tryOrg(orgId);
+      if (chat) resolvedOrg = orgId;
+    }
+    if (!chat) {
+      const cookie = document.cookie.match(/(?:^|;\s*)lastActiveOrg=([^;]+)/)?.[1];
+      chat = await tryOrg(cookie);
+      if (chat) resolvedOrg = cookie;
+    }
     if (!chat) {
       const orgList = await getWithRetry('/api/organizations');
       if (!Array.isArray(orgList)) return fail('unexpected');

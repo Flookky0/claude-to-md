@@ -114,3 +114,129 @@ test('execInTab and findClaudeTab guard rejected tab execution and prefer non-di
     restore();
   }
 });
+
+test('pageFetchCatalog keeps fetched pages and sets truncated when pagination fails mid-way', async () => {
+  const page1 = Array.from({ length: 20 }, (_, i) => ({ uuid: `c-${i}`, name: `Chat ${i}` }));
+  const restore = withMockBrowserGlobals(
+    async (url) => {
+      if (url === '/api/organizations') {
+        return { ok: true, status: 200, json: async () => [{ uuid: '11111111-1111-4111-8111-111111111111', name: 'Org1' }] };
+      }
+      if (url.endsWith('/chat_conversations')) {
+        return { ok: true, status: 200, json: async () => page1 };
+      }
+      if (url.includes('offset=20')) {
+        throw new Error('Transient connection drop');
+      }
+      if (url.endsWith('/projects')) {
+        return { ok: true, status: 200, json: async () => [] };
+      }
+      return { ok: false, status: 404, headers: new Headers() };
+    },
+    'lastActiveOrg=11111111-1111-4111-8111-111111111111'
+  );
+
+  try {
+    const res = await pageFetchCatalog();
+    assert.equal(res.ok, true);
+    assert.equal(res.conversations.length, 20);
+    assert.equal(res.truncated, true);
+  } finally {
+    restore();
+  }
+});
+
+test('pageFetchCatalog adapts when paginated endpoint caps page size below batch 1 and detects non-JSON HTML 200s', async () => {
+  const page1 = Array.from({ length: 25 }, (_, i) => ({ uuid: `c-${i}`, name: `Chat ${i}` }));
+  const page2 = Array.from({ length: 20 }, (_, i) => ({ uuid: `c-${25 + i}`, name: `Chat ${25 + i}` }));
+  const page3 = Array.from({ length: 5 }, (_, i) => ({ uuid: `c-${45 + i}`, name: `Chat ${45 + i}` }));
+  const seenUrls = [];
+
+  const restore = withMockBrowserGlobals(async (url) => {
+    seenUrls.push(url);
+    if (url === '/api/organizations') {
+      return { ok: true, status: 200, json: async () => [{ uuid: '11111111-1111-4111-8111-111111111111', name: 'Personal' }] };
+    }
+    if (url.endsWith('/chat_conversations')) {
+      return { ok: true, status: 200, json: async () => page1 };
+    }
+    if (url.includes('offset=25')) {
+      return { ok: true, status: 200, json: async () => page2 };
+    }
+    if (url.includes('offset=45')) {
+      return { ok: true, status: 200, json: async () => page3 };
+    }
+    if (url.endsWith('/projects')) {
+      return { ok: true, status: 200, json: async () => [] };
+    }
+    return { ok: false, status: 404, headers: new Headers() };
+  });
+
+  try {
+    const res = await pageFetchCatalog();
+    assert.equal(res.ok, true);
+    assert.equal(res.conversations.length, 50);
+    assert.equal(res.truncated, false);
+    assert.ok(seenUrls.some((u) => u.includes('offset=45&limit=20')));
+  } finally {
+    restore();
+  }
+
+  const restoreHtml = withMockBrowserGlobals(async () => ({
+    ok: true,
+    status: 200,
+    json: async () => { throw new SyntaxError('Unexpected token <'); },
+  }));
+  try {
+    const htmlRes = await pageFetchCatalog();
+    assert.equal(htmlRes.ok, false);
+    assert.equal(htmlRes.code, 'unexpected');
+  } finally {
+    restoreHtml();
+  }
+});
+
+test('pageFetchConversation falls back to org discovery on stale orgId and findClaudeTab skips all-discarded tabs', async () => {
+  const staleOrg = '11111111-1111-4111-8111-111111111111';
+  const validOrg = '33333333-3333-4333-8333-333333333333';
+  const restore = withMockBrowserGlobals(
+    async (url) => {
+      if (url.includes(staleOrg)) {
+        return { ok: false, status: 404, headers: new Headers() };
+      }
+      if (url === '/api/organizations') {
+        return { ok: true, status: 200, json: async () => [{ uuid: validOrg }], text: async () => JSON.stringify([{ uuid: validOrg }]) };
+      }
+      if (url.includes(validOrg)) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ chat_messages: [{ uuid: 'm1', sender: 'human', text: 'ok' }] }),
+        };
+      }
+      return { ok: false, status: 404, headers: new Headers() };
+    },
+    '',
+    {
+      tabs: {
+        query: async () => [
+          { id: 10, url: 'https://claude.ai/recents', active: true, discarded: true },
+        ],
+      },
+    }
+  );
+
+  try {
+    const tab = await findClaudeTab();
+    assert.equal(tab, null);
+
+    const chatRes = await pageFetchConversation({
+      orgId: staleOrg,
+      chatId: '22222222-2222-4222-8222-222222222222',
+    });
+    assert.equal(chatRes.ok, true);
+    assert.equal(chatRes.orgId, validOrg);
+  } finally {
+    restore();
+  }
+});

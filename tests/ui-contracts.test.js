@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { DEFAULTS, PRESETS, inline, safeFileName, deduplicatePath } from '../converter.js';
+import { DEFAULTS, PRESETS } from '../converter.js';
+import { buildStudioQuery, encodeMarkdownHref, formatBatchIndexRow, planBatchChatPaths } from '../ui-shared.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -73,23 +74,58 @@ test('studio HTML/JS IDs, ARIA controls, option bindings, presets, and CSP compl
   }
 });
 
-test('long batch title deduplication + artifact dir capping stays unique without truncation collision', () => {
+test('batch path planning, href encoding, _index.md escaping, and Studio URL builder behave safely', () => {
   const longTitle = 'A very long conversation title exceeding seventy characters easily for testing';
   const used = new Set();
   const dirs = [];
   for (let i = 0; i < 2; i++) {
-    const stemChars = Array.from(safeFileName(longTitle)).slice(0, 60);
-    const mdPath = deduplicatePath(`${stemChars.join('')}.md`, used);
-    const mdStem = mdPath.slice(0, -3);
-    dirs.push(`${mdStem}-artifacts`);
+    const plan = planBatchChatPaths(
+      { name: longTitle, created_at: '2026-06-01T00:00:00Z' },
+      { project_name: '' },
+      used,
+      { byProject: false, datePrefix: false, extractArtifacts: true }
+    );
+    dirs.push(plan.chatArtifactsDir);
   }
   assert.notEqual(dirs[0], dirs[1]);
   assert.ok(dirs[1].length <= 80);
 
-  // _index.md escaping check
-  const evilTitle = 'bad](https://evil.com) | <script>alert(1)</script>';
-  const escaped = inline(evilTitle).replace(/\|/g, '\\|');
-  assert.doesNotMatch(escaped, /(?:^|[^\\])<script>/);
-  assert.doesNotMatch(escaped, /(?:^|[^\\])\|/);
-  assert.doesNotMatch(escaped, /(?:^|[^\\])\]/);
+  // Special characters in _index.md links must percent-encode cleanly and escape pipes/HTML
+  const evilTitle = 'C# & 100% Notes [v1](bad) | <script>alert(1)</script>';
+  const href = encodeMarkdownHref('Proj/C# & 100% Notes [v1](bad).md');
+  assert.equal(href, 'Proj/C%23%20%26%20100%25%20Notes%20%5Bv1%5D%28bad%29.md');
+
+  const row = formatBatchIndexRow({
+    title: evilTitle,
+    mdPath: 'Proj/C# & 100% Notes [v1](bad).md',
+    projectName: 'A | B',
+    messageCount: 4,
+    updatedAt: '2026-06-01T12:00:00Z',
+  });
+  assert.ok(row.includes(`](${href})`));
+  assert.doesNotMatch(row, /<script>/);
+  assert.ok(row.includes('A \\| B'));
+
+  // Studio URL builder preserves org for batch/export-all but omits chat/share and strips org for import
+  const exportAllQs = buildStudioQuery({
+    mode: 'batch',
+    autoExport: 'all',
+    tabId: 42,
+    orgId: 'org-1',
+    kind: 'chat',
+    id: 'chat-1',
+  });
+  assert.equal(exportAllQs.get('mode'), 'batch');
+  assert.equal(exportAllQs.get('autoExport'), 'all');
+  assert.equal(exportAllQs.get('tab'), '42');
+  assert.equal(exportAllQs.get('org'), 'org-1');
+  assert.equal(exportAllQs.get('chat'), null);
+
+  const importQs = buildStudioQuery({ mode: 'import', orgId: 'org-1' });
+  assert.equal(importQs.get('org'), null);
+
+  // Ensure Studio strips autoExport after reading so reloads do not re-trigger batch downloads
+  const studioJs = readFileSync(resolve(ROOT, 'studio.js'), 'utf8');
+  assert.match(studioJs, /cleanQs\.delete\('autoExport'\)/);
+  assert.match(studioJs, /history\.replaceState/);
 });
