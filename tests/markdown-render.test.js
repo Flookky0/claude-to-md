@@ -101,3 +101,46 @@ test('renderMarkdown handles snake_case, ***bold italic***, inline triple backti
   assert.ok(bq);
   assert.ok(!bq.children.some((c) => c.className === 'md-frontmatter'), 'blockquote cannot parse fake frontmatter');
 });
+
+test('renderMarkdown handles tight paragraph-to-table, tab-indented list fences, and escaped link brackets', () => {
+  const doc = createMockDocument();
+  const root = doc.createElement('div');
+  const md = [
+    'Table directly after text:',
+    '| Col A | Col B |',
+    '| --- | --- |',
+    '| 1 | 2 |',
+    '',
+    '- Item 1',
+    '',
+    '\t```js',
+    '\tconsole.log(1);',
+    '\t```',
+    '- Item 2',
+    '',
+    'Citation [Paper \\[2026\\]](https://example.com/paper) and [User \\[A\\]](#user-a)',
+  ].join('\n');
+
+  renderMarkdown(md, root, { doc });
+
+  const tags = [];
+  const hrefs = [];
+  const codeBlocks = [];
+  walkDom(root, (n) => {
+    if (n.nodeType === 1) {
+      tags.push(n.tagName);
+      if (n.tagName === 'A') hrefs.push([n.textContent, n.href]);
+      if (n.tagName === 'CODE' && !n.parentNode) codeBlocks.push(n.textContent);
+    }
+  });
+  assert.ok(tags.includes('TABLE'), 'tight GFM table after paragraph must render as <table>');
+  const ul = root.children.find((c) => c.tagName === 'UL');
+  assert.equal(ul.children.length, 2, 'tab-indented code fence must close cleanly before Item 2');
+  const liCode = ul.children[0].children.find((c) => c.className === 'md-code');
+  assert.ok(liCode);
+  assert.match(liCode.textContent, /console\.log\(1\);/);
+  assert.deepEqual(hrefs, [
+    ['Paper [2026]', 'https://example.com/paper'],
+    ['User [A]', '#user-a'],
+  ]);
+});

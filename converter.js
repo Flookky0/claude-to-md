@@ -348,10 +348,30 @@ export function activeBranch(chat, leafUuid = chat?.current_leaf_message_uuid) {
     path.push(message);
     message = str(message.parent_message_uuid) ? byId.get(message.parent_message_uuid) : undefined;
   }
-  // Shared chats or GDPR exports may have no leaf: preserve index/array order.
-  return path.length
-    ? path.reverse()
-    : all.map((m, idx) => [m, idx]).sort((a, b) => (a[0].index ?? a[1]) - (b[0].index ?? b[1])).map(([m]) => m);
+  if (path.length) return path.reverse();
+
+  // If current_leaf_message_uuid is missing/invalid in a branched tree, follow the latest leaf instead of mixing branches.
+  if (byId.size) {
+    const hasChildren = new Set();
+    for (const m of byId.values()) {
+      if (str(m.parent_message_uuid) && byId.has(m.parent_message_uuid)) {
+        hasChildren.add(m.parent_message_uuid);
+      }
+    }
+    if (hasChildren.size) {
+      const latestLeaf = [...byId.values()].filter((m) => !hasChildren.has(m.uuid)).at(-1);
+      let cursor = latestLeaf;
+      while (cursor && !seen.has(cursor)) {
+        seen.add(cursor);
+        path.push(cursor);
+        cursor = str(cursor.parent_message_uuid) ? byId.get(cursor.parent_message_uuid) : undefined;
+      }
+      if (path.length) return path.reverse();
+    }
+  }
+
+  // Linear/GDPR exports without UUID links: preserve index/array order.
+  return all.map((m, idx) => [m, idx]).sort((a, b) => (a[0].index ?? a[1]) - (b[0].index ?? b[1])).map(([m]) => m);
 }
 
 /** List non-empty leaf branches in the conversation tree (active/primary branch first). */
@@ -372,6 +392,10 @@ export function listBranches(chat, primaryLeafUuid = chat?.current_leaf_message_
     if (str(m.parent_message_uuid) && byId.has(m.parent_message_uuid)) {
       hasChildren.add(m.parent_message_uuid);
     }
+  }
+  if (!hasChildren.size && byId.size > 1) {
+    const linear = activeBranch(chat);
+    return [{ leafUuid: null, isActive: true, messages: linear, forkIndex: -1, preview: previewLine(linear[0]) }];
   }
   const leaves = [...byId.values()].filter((m) => !hasChildren.has(m.uuid));
 
@@ -675,6 +699,10 @@ function collectCreations(messages, selectedUuids = null) {
     entries.set(block, { key, item: current });
     if (!selectedUuids || selectedUuids.has(messageByBlock.get(block))) {
       current.lastSelectedBlock = block;
+      if (selectedUuids) {
+        const { selectedSnapshot: _ignored, ...snap } = current;
+        current.selectedSnapshot = snap;
+      }
     }
     current.lastBlock = block;
   };
@@ -713,6 +741,16 @@ function collectCreations(messages, selectedUuids = null) {
       }
     }
     if (result) resultsUsed.add(result);
+  }
+
+  if (selectedUuids) {
+    // Restore each item to its state at the last selected turn so deselected later edits never leak back.
+    for (const item of items.values()) {
+      if (item.selectedSnapshot) {
+        Object.assign(item, item.selectedSnapshot);
+        delete item.selectedSnapshot;
+      }
+    }
   }
 
   for (const [block, entry] of entries) {
@@ -811,7 +849,7 @@ function readChange(name, input, result, block) {
 export function collectCreationItems(chat, options = {}) {
   const opts = typeof options === 'string' ? { creationsDir: options } : { ...DEFAULTS, ...options };
   if (!opts.creations) return [];
-  const dir = opts.creationsDir || 'artifacts';
+  const dir = sanitizeRelativeDir(opts.creationsDir ?? 'artifacts');
   const selected = normalizeSelectedSet(opts.selectedUuids);
   const branch = activeBranch(chat, opts.leafUuid);
   const usedPaths = new Set();
@@ -822,9 +860,10 @@ export function collectCreationItems(chat, options = {}) {
     let idx = 1;
     for (const alt of extras) {
       idx++;
+      const altDir = dir ? `${dir}/branch-${idx}` : `branch-${idx}`;
       const altItems = extractCreationFilesFromMessages(
         alt.messages,
-        `${dir}/branch-${idx}`,
+        altDir,
         alt.forkIndex + 1,
         usedPaths
       );
@@ -902,7 +941,7 @@ function creationRelativePath(item) {
   const ext = LANGUAGE_EXTENSION[lang] || (lang.match(/^[a-z0-9]{1,8}$/)?.[0]) || 'txt';
   const cleanBase = safeFileName(title, 'artifact');
   const existingExt = cleanBase.match(/\.([a-z0-9]{1,10})$/i)?.[1].toLowerCase();
-  if (existingExt && (existingExt === ext || existingExt in EXTENSION_LANGUAGE || existingExt in KNOWN_FILE_EXTS)) {
+  if (existingExt && (existingExt === ext || existingExt in EXTENSION_LANGUAGE || KNOWN_FILE_EXTS.has(existingExt))) {
     return cleanBase;
   }
   return `${cleanBase}.${ext}`;
@@ -1092,7 +1131,7 @@ function safeText(text, inert) {
 }
 
 const RISKY = /!\[|<(?=\/?[a-z][\w-]*(?:[\s/>]|$)|\?|!(?:--|[a-z]|\[))/gi;
-const UNSAFE_MD_LINK = /\]\((?=\s*<?\s*(?!https?:\/\/|mailto:|#|\/(?![\/\\])|\.)[a-z][a-z0-9+.-]*:)/i;
+const UNSAFE_MD_LINK = /\]\((?=\s*<?\s*(?!https?:\/\/|mailto:|#|\/(?![\/\\])|\.)(?:[a-z][a-z0-9+.-]*:|[^)\s]*&#\d|[^)\s]*&#x[0-9a-f]|[^)\s]*&colon;))/i;
 const HARMLESS_TAG = /^<\/?(?:br|sub|sup|kbd|b|i|u|em|strong)\s*\/?>/i;
 // In order: escapes, safe autolinks, inline code, stray backticks, markdown link schemes, then risky sequences.
 const INLINE = new RegExp(
@@ -1111,7 +1150,7 @@ function inertLine(line, paragraph) {
 
   // Disarm unsafe reference-style link definitions (e.g. `[ref]: javascript:alert(1)`).
   line = line.replace(
-    /^([ \t]*\[[^\]]+\]:[ \t]*)<?\s*(?!https?:\/\/|mailto:|#|\/(?![\/\\])|\.)([a-z][a-z0-9+.-]*:)/i,
+    /^([ \t]*\[[^\]]+\]:[ \t]*)<?\s*(?!https?:\/\/|mailto:|#|\/(?![\/\\])|\.)(?:[a-z][a-z0-9+.-]*:|[^\s]*&#\d|[^\s]*&#x[0-9a-f]|[^\s]*&colon;)/i,
     '$1blocked:'
   );
 

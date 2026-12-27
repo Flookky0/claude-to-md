@@ -100,12 +100,7 @@ export function renderMarkdown(markdown, container, options = {}) {
     }
 
     // GFM Table (supports single-column tables with leading/trailing pipe as well as multi-column)
-    if (
-      i + 1 < lines.length &&
-      line.includes('|') &&
-      /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/.test(lines[i + 1]) &&
-      (lines[i + 1].includes('|') || (line.trim().startsWith('|') && line.trim().endsWith('|')))
-    ) {
+    if (isTableStart(lines, i)) {
       const header = splitTableRow(line);
       i += 2;
       const rows = [];
@@ -133,6 +128,7 @@ export function renderMarkdown(markdown, container, options = {}) {
       i < lines.length &&
       lines[i].trim() &&
       !matchOpenFence(lines[i]) &&
+      !isTableStart(lines, i) &&
       !/^[ \t]*(?:>|#{1,6}[ \t]|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/.test(lines[i]) &&
       !matchListItem(lines[i])
     ) {
@@ -143,6 +139,17 @@ export function renderMarkdown(markdown, container, options = {}) {
     appendInline(p, paraLines.join('\n'), doc);
     container.appendChild(p);
   }
+}
+
+function isTableStart(lines, idx) {
+  if (idx + 1 >= lines.length) return false;
+  const headerLine = lines[idx];
+  const sepLine = lines[idx + 1];
+  return (
+    headerLine.includes('|') &&
+    /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/.test(sepLine) &&
+    (sepLine.includes('|') || (headerLine.trim().startsWith('|') && headerLine.trim().endsWith('|')))
+  );
 }
 
 function matchOpenFence(line) {
@@ -302,6 +309,35 @@ function matchListItem(line) {
   };
 }
 
+function measureIndentCols(line) {
+  let col = 0;
+  for (const ch of line) {
+    if (ch === ' ') col += 1;
+    else if (ch === '\t') col += 4 - (col % 4);
+    else break;
+  }
+  return col;
+}
+
+function stripIndentColumns(line, cols) {
+  let col = 0;
+  let idx = 0;
+  while (idx < line.length && col < cols) {
+    if (line[idx] === ' ') {
+      col += 1;
+      idx += 1;
+    } else if (line[idx] === '\t') {
+      const nextCol = col + (4 - (col % 4));
+      if (nextCol > cols) return ' '.repeat(nextCol - cols) + line.slice(idx + 1);
+      col = nextCol;
+      idx += 1;
+    } else {
+      break;
+    }
+  }
+  return line.slice(idx);
+}
+
 function renderList(lines, startIndex, ordered, baseIndent, doc, options, slugCounts) {
   const list = doc.createElement(ordered ? 'ol' : 'ul');
   let i = startIndex;
@@ -341,6 +377,7 @@ function renderList(lines, startIndex, ordered, baseIndent, doc, options, slugCo
       lines[i].trim() &&
       !matchListItem(lines[i]) &&
       !matchOpenFence(lines[i]) &&
+      !/^[ \t]*(?:`{3,}(?!.*`)|~{3,})/.test(lines[i]) &&
       !/^[ \t]*(?:>|#{1,6}[ \t])/.test(lines[i])
     ) {
       itemLines.push(lines[i].trimStart());
@@ -353,7 +390,7 @@ function renderList(lines, startIndex, ordered, baseIndent, doc, options, slugCo
       let peek = i;
       while (peek < lines.length && !lines[peek].trim()) peek++;
       if (peek >= lines.length) break;
-      const lineIndent = lines[peek].match(/^[ \t]*/)[0].replaceAll('\t', '    ').length;
+      const lineIndent = measureIndentCols(lines[peek]);
       const fence = lineIndent > baseIndent ? lines[peek].trimStart().match(/^(`{3,}(?!.*`)|~{3,})(.*)$/) : null;
       if (!fence) break;
       const ticks = fence[1];
@@ -361,7 +398,7 @@ function renderList(lines, startIndex, ordered, baseIndent, doc, options, slugCo
       const body = [];
       i = peek + 1;
       while (i < lines.length) {
-        const stripped = lines[i].slice(Math.min(lines[i].length, lineIndent));
+        const stripped = stripIndentColumns(lines[i], lineIndent);
         const closeMatch = stripped.match(/^[ \t]*(`{3,}|~{3,})[ \t]*$/);
         if (closeMatch && closeMatch[1][0] === ticks[0] && closeMatch[1].length >= ticks.length) {
           i++;
@@ -383,7 +420,7 @@ function appendInline(parent, text, doc) {
   // Ordered inline tokenizer: escapes, inline code (exact tick run), links, autolinks,
   // ***bold italic***, **bold**, __bold__, ~~strike~~, *italic*, _italic_ (non-intraword), safe inline tags.
   const pattern =
-    /\\([\\`*_{}[\]()#+\-.!|<>~])|(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\2(?!`)|\[([^\]]+)\]\(((?:[^()\s]+|\([^()\s]*\))+)(?:\s+"[^"]*")?\)|<(https?:\/\/[^\s<>]+|mailto:[^\s<>]+)>|\*\*\*((?:[^*]|\*(?!\*\*))+?)\*\*\*|\*\*((?:[^*]|\*(?!\*))+?)\*\*|(?<![\p{L}\p{N}])__((?:[^_]|_(?!_))+)__(?![\p{L}\p{N}])|~~([^~]+)~~|\*([^*]+)\*|(?<![\p{L}\p{N}])_([^_]+)_(?![\p{L}\p{N}])|<br\s*\/?>|<(b|strong|i|em|u|sub|sup|kbd)>([^<]*)<\/\13>/giu;
+    /\\([\\`*_{}[\]()#+\-.!|<>~])|(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\2(?!`)|\[((?:\\.|[^\]\\])+)\]\(((?:[^()\s]+|\([^()\s]*\))+)(?:\s+"[^"]*")?\)|<(https?:\/\/[^\s<>]+|mailto:[^\s<>]+)>|\*\*\*((?:[^*]|\*(?!\*\*))+?)\*\*\*|\*\*((?:[^*]|\*(?!\*))+?)\*\*|(?<![\p{L}\p{N}])__((?:[^_]|_(?!_))+)__(?![\p{L}\p{N}])|~~([^~]+)~~|\*([^*]+)\*|(?<![\p{L}\p{N}])_([^_]+)_(?![\p{L}\p{N}])|<br\s*\/?>|<(b|strong|i|em|u|sub|sup|kbd)>([^<]*)<\/\13>/giu;
   let last = 0;
   let match;
 

@@ -29,6 +29,7 @@
 [hidden] { display: none !important; }
 body {
   width: 336px;
+  max-width: 100%;
   background: var(--bg);
   color: var(--text);
   font: 14px/1.45 system-ui, sans-serif;

@@ -30,6 +30,7 @@ export function saveJson(key, value) {
 }
 
 export function detectPreset(options) {
+  if (!options || typeof options !== 'object') return 'custom';
   for (const [name, preset] of Object.entries(PRESETS)) {
     if (Object.keys(preset).every((k) => options[k] === preset[k])) return name;
   }
@@ -58,9 +59,14 @@ export async function buildSingleChatZip(chat, url, baseName, options) {
   const bundleOpts = { ...options, separateCreations: true };
   const bundleMd = toMarkdown(chat, url, bundleOpts);
   const items = collectCreationItems(chat, bundleOpts);
+  const usedPaths = new Set();
   const entries = [
-    { path: `${baseName}.md`, content: bundleMd, date: chat.updated_at || chat.created_at },
-    ...items.map((item) => ({ path: item.path, content: item.content, date: chat.updated_at || chat.created_at })),
+    { path: deduplicatePath(`${baseName}.md`, usedPaths), content: bundleMd, date: chat.updated_at || chat.created_at },
+    ...items.map((item) => ({
+      path: deduplicatePath(item.path, usedPaths),
+      content: item.content,
+      date: chat.updated_at || chat.created_at,
+    })),
   ];
   const blob = await buildZip(entries);
   return { blob, fileCount: entries.length };
@@ -90,15 +96,22 @@ export function encodeMarkdownHref(filePath) {
     .join('/');
 }
 
+const GRAPHEME_SEGMENTER = typeof Intl?.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+
+function splitGraphemes(text) {
+  return GRAPHEME_SEGMENTER ? Array.from(GRAPHEME_SEGMENTER.segment(text), (s) => s.segment) : Array.from(text);
+}
+
 /** Compute deduplicated Markdown and artifact paths for a batch-exported chat within filename/byte caps. */
 export function planBatchChatPaths(chat, row, usedPaths, { byProject = true, datePrefix = true, extractArtifacts = false } = {}) {
   const title = chatTitle(chat);
   const dateStr = (chat.created_at || row?.created_at || '').slice(0, 10);
-  // Reserve room for deduplication suffix + "-artifacts" within 80 chars and 200 UTF-8 bytes.
+  // Reserve room for deduplication suffix + "-artifacts" within 80 chars and 200 UTF-8 bytes without splitting ZWJ graphemes.
   const rawStem = datePrefix && dateStr ? `${dateStr} ${title}` : title;
-  const stemChars = Array.from(safeFileName(rawStem)).slice(0, 60);
-  while (UTF8_ENCODER.encode(stemChars.join('')).length > 170) stemChars.pop();
-  const cappedStem = stemChars.join('').replace(/[. ]+$/, '') || 'Claude chat';
+  const stemUnits = splitGraphemes(safeFileName(rawStem)).slice(0, 60);
+  while (stemUnits.length && stemUnits.join('').length > 60) stemUnits.pop();
+  while (stemUnits.length && UTF8_ENCODER.encode(stemUnits.join('')).length > 170) stemUnits.pop();
+  const cappedStem = stemUnits.join('').replace(/[. ]+$/, '') || 'Claude chat';
   const folder = byProject && row?.project_name ? `${safeFileName(row.project_name, 'Project')}/` : '';
   const mdPath = deduplicatePath(`${folder}${cappedStem}.md`, usedPaths);
   const mdDir = mdPath.slice(0, mdPath.lastIndexOf('/') + 1);
@@ -111,6 +124,8 @@ export function planBatchChatPaths(chat, row, usedPaths, { byProject = true, dat
 export function formatBatchIndexRow({ title, mdPath, projectName, messageCount, updatedAt }) {
   const safeHref = encodeMarkdownHref(mdPath);
   const safeTitle = inline(title).replace(/\|/g, '\\|');
-  const safeProject = projectName ? inline(projectName).replace(/\|/g, '\\|') : '—';
-  return `| [${safeTitle}](${safeHref}) | ${safeProject} | ${messageCount} | ${(updatedAt || '').slice(0, 10)} |`;
+  const trimmedProject = String(projectName || '').trim();
+  const safeProject = trimmedProject ? inline(trimmedProject).replace(/\|/g, '\\|') : '—';
+  const safeUpdated = inline(String(updatedAt || '').slice(0, 10)).replace(/\|/g, '\\|');
+  return `| [${safeTitle}](${safeHref}) | ${safeProject} | ${messageCount} | ${safeUpdated} |`;
 }

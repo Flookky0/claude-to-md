@@ -382,3 +382,85 @@ test('handles non-leaf current_leaf_message_uuid, empty branches, tool_result-on
   assert.equal(deduplicatePath('Chat.md', used), 'Chat.md');
   assert.equal(deduplicatePath('chat.md', used), 'chat (2).md');
 });
+
+test('handles KNOWN_FILE_EXTS, isolated selectedUuids snapshots, creationsDir:"", entity schemes, and missing leaf', () => {
+  const chat = {
+    name: 'Regression Suite',
+    chat_messages: [
+      {
+        uuid: 't1',
+        parent_message_uuid: 'root',
+        sender: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'css', name: 'artifacts', input: { id: 'c', command: 'create', title: 'styles.css', type: 'application/vnd.ant.code', content: 'body{}' } },
+          { type: 'tool_use', id: 'size', name: 'artifacts', input: { id: 's', command: 'create', title: 'app.size', type: 'text/plain', content: '123' } },
+          { type: 'tool_use', id: 'doc', name: 'artifacts', input: { id: 'd', command: 'create', title: 'OriginalTitle', type: 'text/plain', content: 'V1_SELECTED' } },
+        ],
+      },
+      {
+        uuid: 't2',
+        parent_message_uuid: 't1',
+        sender: 'assistant',
+        content: [
+          { type: 'tool_use', id: 'doc2', name: 'artifacts', input: { id: 'd', command: 'rewrite', title: 'HijackedByDeselected', type: 'text/plain', content: 'V2_DESELECTED' } },
+        ],
+      },
+      {
+        uuid: 'alt',
+        parent_message_uuid: 't1',
+        sender: 'assistant',
+        content: [{ type: 'text', text: 'ALTERNATIVE_BRANCH_TEXT' }],
+      },
+    ],
+  };
+
+  // Without current_leaf_message_uuid, activeBranch follows the latest leaf (alt), not mixing t2 + alt
+  const mdMissingLeaf = toMarkdown(chat, '', { branches: false });
+  assert.match(mdMissingLeaf, /ALTERNATIVE_BRANCH_TEXT/);
+  assert.doesNotMatch(mdMissingLeaf, /V2_DESELECTED/);
+
+  // KNOWN_FILE_EXTS uses Set.has() (no styles.css.txt, while app.size gets .txt), and creationsDir:"" uses root paths
+  const itemsRoot = collectCreationItems(chat, { creationsDir: '', leafUuid: 't1' });
+  assert.ok(itemsRoot.some((i) => i.path === 'styles.css'));
+  assert.ok(itemsRoot.some((i) => i.path === 'app.size.txt'));
+  const mdRoot = toMarkdown(chat, '', { creationsDir: '', leafUuid: 't1', separateCreations: true });
+  assert.match(mdRoot, /\[styles\.css\]\(styles\.css\)/);
+
+  // selectedUuids isolates deselected later rewrite t2 from selected t1
+  const itemsSelected = collectCreationItems(chat, { leafUuid: 't2', selectedUuids: ['t1'] });
+  const docSelected = itemsSelected.find((i) => i.key === 'artifact:d');
+  assert.equal(docSelected.title, 'OriginalTitle');
+  assert.equal(docSelected.content, 'V1_SELECTED');
+
+  // Linear chat with UUIDs but no parent_message_uuid links keeps all messages in order
+  const linearUnlinked = {
+    name: 'Linear',
+    chat_messages: [
+      { uuid: 'a', index: 0, sender: 'human', content: [{ type: 'text', text: 'First' }] },
+      { uuid: 'b', index: 1, sender: 'assistant', content: [{ type: 'text', text: 'Second' }] },
+      { uuid: 'c', index: 2, sender: 'human', content: [{ type: 'text', text: 'Third' }] },
+    ],
+  };
+  assert.deepEqual(activeBranch(linearUnlinked).map((m) => m.uuid), ['a', 'b', 'c']);
+  assert.equal(listBranches(linearUnlinked).length, 1);
+
+  // Entity-obfuscated dangerous URI schemes are disarmed
+  const obfChat = {
+    name: 'Obf',
+    current_leaf_message_uuid: 'm1',
+    chat_messages: [{
+      uuid: 'm1',
+      parent_message_uuid: 'root',
+      sender: 'assistant',
+      content: [{
+        type: 'text',
+        text: '[a](&#106;avascript:alert(1)) [b](javascript&#58;alert(1)) [c](&#x6a;avascript:alert(1)) [ok](docs/a&b.md)',
+      }],
+    }],
+  };
+  const obfMd = toMarkdown(obfChat, '');
+  assert.match(obfMd, /\[a\]\\\(&#106;avascript/);
+  assert.match(obfMd, /\[b\]\\\(javascript&#58;/);
+  assert.match(obfMd, /\[c\]\\\(&#x6a;avascript/);
+  assert.match(obfMd, /\[ok\]\(docs\/a&b\.md\)/);
+});

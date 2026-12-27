@@ -342,3 +342,61 @@ test('getExt, hasClaudeHostPermission, requestClaudeHostPermission, and execInTa
     'chrome.request',
   ]);
 });
+
+test('pageFetchCatalog handles clamped overlap, cap < 20, partial stall, negative retry-after, findClaudeTab(""), and 403 preservation', async () => {
+  const page1 = Array.from({ length: 25 }, (_, i) => ({ uuid: `c-${i}`, name: `Chat ${i}` }));
+  const page2Overlap = [{ uuid: 'c-24' }, ...Array.from({ length: 14 }, (_, i) => ({ uuid: `c-${25 + i}` }))];
+  const page3DupStall = Array.from({ length: 10 }, (_, i) => ({ uuid: `c-${i}` }));
+  const restore = withMockBrowserGlobals(
+    async (url) => {
+      if (url === '/api/organizations') {
+        const orgPayload = [{ uuid: '11111111-1111-4111-8111-111111111111' }];
+        return {
+          ok: true,
+          status: 200,
+          json: async () => orgPayload,
+          text: async () => JSON.stringify(orgPayload),
+        };
+      }
+      if (url.endsWith('/chat_conversations')) {
+        return { ok: true, status: 200, json: async () => page1 };
+      }
+      if (url.includes('offset=25')) {
+        return { ok: true, status: 200, json: async () => page2Overlap };
+      }
+      if (url.includes('offset=40')) {
+        return { ok: true, status: 200, json: async () => page3DupStall };
+      }
+      if (url.endsWith('/projects')) {
+        return { ok: false, status: 400, headers: new Headers({ 'retry-after': '-5' }) };
+      }
+      return { ok: false, status: 403, headers: new Headers({ 'retry-after': '-5' }) };
+    },
+    '',
+    {
+      tabs: {
+        get: async (id) => { throw new Error(`Should not query invalid tab id ${id}`); },
+        query: async () => [{ id: 7, url: 'https://claude.ai/recents', active: true, discarded: false }],
+      },
+    }
+  );
+
+  try {
+    const tab = await findClaudeTab('');
+    assert.equal(tab.id, 7);
+
+    const catRes = await pageFetchCatalog();
+    assert.equal(catRes.ok, true);
+    assert.equal(catRes.conversations.length, 39);
+    assert.equal(catRes.truncated, true);
+
+    const convRes = await pageFetchConversation({
+      orgId: '11111111-1111-4111-8111-111111111111',
+      chatId: '22222222-2222-4222-8222-222222222222',
+    });
+    assert.equal(convRes.ok, false);
+    assert.equal(convRes.status, 403);
+  } finally {
+    restore();
+  }
+});

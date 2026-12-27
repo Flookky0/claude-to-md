@@ -39,7 +39,9 @@ const qs = new URLSearchParams(location.search);
 let requestedProjectFilter = qs.get('project');
 const options = { ...DEFAULTS, ...readSaved('options') };
 
-let claudeTabId = qs.get('tab') ? Number(qs.get('tab')) : null;
+const rawTabParam = qs.get('tab');
+const parsedTabParam = rawTabParam && rawTabParam.trim() ? Number(rawTabParam) : NaN;
+let claudeTabId = Number.isInteger(parsedTabParam) && parsedTabParam >= 0 ? parsedTabParam : null;
 let currentSource = null; // { chat, url, orgId, untrusted }
 let activeLeafUuid = null;
 let currentMarkdown = '';
@@ -63,6 +65,7 @@ let catalogTruncated = false;
 let hostPermissionGranted = true;
 let pendingRequestedChat = null;
 let pendingAutoExportAll = false;
+let loadingRequestedChatPromise = null;
 let failedExports = [];
 let inspectSeq = 0;
 let catalogLoadPromise = null;
@@ -292,10 +295,13 @@ for (const sel of optSelects) {
   });
 }
 
+let pendingTurnRefresh = false;
+
 const onTextOptionInput = debounce((inp) => {
   options[inp.dataset.optText] = inp.value;
   saveJson('options', options);
-  if (inp.dataset.optText === 'humanLabel' || inp.dataset.optText === 'assistantLabel') {
+  if (pendingTurnRefresh) {
+    pendingTurnRefresh = false;
     populateTurnList();
   }
   renderInspectorOutput();
@@ -304,6 +310,9 @@ const onTextOptionInput = debounce((inp) => {
 for (const inp of optTexts) {
   inp.addEventListener('input', () => {
     options[inp.dataset.optText] = inp.value;
+    if (inp.dataset.optText === 'humanLabel' || inp.dataset.optText === 'assistantLabel') {
+      pendingTurnRefresh = true;
+    }
     onTextOptionInput(inp);
   });
 }
@@ -1040,10 +1049,13 @@ $('batch-cancel').addEventListener('click', () => {
 async function exportAllConversations() {
   if (isBatchExporting) return;
   setView('batch');
+  let awaitedLoad = false;
   while (catalogSource === 'none' && catalogLoadPromise) {
+    awaitedLoad = true;
     await catalogLoadPromise;
   }
   if (catalogSource === 'none') {
+    if (awaitedLoad) return;
     const loaded = await loadLiveCatalog();
     if (!loaded) return;
   }
@@ -1378,42 +1390,51 @@ async function init() {
 }
 
 async function tryLoadRequestedChat(chatId, shareId) {
-  pendingRequestedChat = { chatId, shareId };
-  showInspectorEmpty('Loading chat…', 'Fetching conversation from claude.ai…');
-  const tab = await ensureClaudeTab();
-  if (!tab) {
-    if (!hostPermissionGranted) {
+  if (loadingRequestedChatPromise) return loadingRequestedChatPromise;
+  const task = (async () => {
+    pendingRequestedChat = { chatId, shareId };
+    showInspectorEmpty('Loading chat…', 'Fetching conversation from claude.ai…');
+    const tab = await ensureClaudeTab();
+    if (!tab) {
+      if (!hostPermissionGranted) {
+        showInspectorEmpty(
+          'Allow access to claude.ai',
+          'Grant permission to read claude.ai tabs so Studio can fetch this chat, or import a local JSON archive.',
+          async () => {
+            if (await requestClaudeHostPermission()) {
+              hostPermissionGranted = true;
+              await tryLoadRequestedChat(chatId, shareId);
+            }
+          },
+          'Grant access'
+        );
+        return;
+      }
       showInspectorEmpty(
-        'Allow access to claude.ai',
-        'Grant permission to read claude.ai tabs so Studio can fetch this chat, or import a local JSON archive.',
-        async () => {
-          if (await requestClaudeHostPermission()) {
-            hostPermissionGranted = true;
-            await tryLoadRequestedChat(chatId, shareId);
-          }
-        },
-        'Grant access'
+        'Could not connect to claude.ai',
+        'Make sure a claude.ai tab is open and signed in, then try again or browse your library.',
+        () => tryLoadRequestedChat(chatId, shareId)
       );
       return;
     }
+    const res = await fetchConversation(tab.id, { orgId: activeOrgId, chatId, shareId });
+    if (res?.ok) {
+      loadChatIntoInspector(res.chat, res.url, res.orgId, false);
+      return;
+    }
+    const detail = res?.status ? `claude.ai responded with HTTP ${res.status}` : (res?.code || 'connection error');
     showInspectorEmpty(
-      'Could not connect to claude.ai',
-      'Make sure a claude.ai tab is open and signed in, then try again or browse your library.',
+      'Couldn’t load that chat',
+      `Studio could not open the requested chat (${detail}). Check that you are signed in to the right Claude account, or browse your library.`,
       () => tryLoadRequestedChat(chatId, shareId)
     );
-    return;
+  })();
+  loadingRequestedChatPromise = task;
+  try {
+    return await task;
+  } finally {
+    if (loadingRequestedChatPromise === task) loadingRequestedChatPromise = null;
   }
-  const res = await fetchConversation(tab.id, { orgId: activeOrgId, chatId, shareId });
-  if (res?.ok) {
-    loadChatIntoInspector(res.chat, res.url, res.orgId, false);
-    return;
-  }
-  const detail = res?.status ? `claude.ai responded with HTTP ${res.status}` : (res?.code || 'connection error');
-  showInspectorEmpty(
-    'Couldn’t load that chat',
-    `Studio could not open the requested chat (${detail}). Check that you are signed in to the right Claude account, or browse your library.`,
-    () => tryLoadRequestedChat(chatId, shareId)
-  );
 }
 
 init();

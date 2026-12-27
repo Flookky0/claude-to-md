@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { DEFAULTS, PRESETS } from '../converter.js';
-import { buildStudioQuery, encodeMarkdownHref, formatBatchIndexRow, planBatchChatPaths } from '../ui-shared.js';
+import {
+  buildSingleChatZip,
+  buildStudioQuery,
+  detectPreset,
+  encodeMarkdownHref,
+  formatBatchIndexRow,
+  planBatchChatPaths,
+} from '../ui-shared.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -154,4 +161,37 @@ test('batch path planning, href encoding, _index.md escaping, and Studio URL bui
   const studioJs = readFileSync(resolve(ROOT, 'studio.js'), 'utf8');
   assert.match(studioJs, /cleanQs\.delete\('autoExport'\)/);
   assert.match(studioJs, /history\.replaceState/);
+
+  // Guard edge cases in ui-shared helpers
+  assert.equal(detectPreset(null), 'custom');
+  assert.equal(detectPreset(undefined), 'custom');
+
+  const injRow = formatBatchIndexRow({
+    title: 'Ok',
+    mdPath: 'Ok.md',
+    projectName: '   ',
+    messageCount: 1,
+    updatedAt: '2026|\n|bad',
+  });
+  assert.ok(injRow.includes('| — | 1 | 2026\\| \\|bad |'));
+  assert.doesNotMatch(injRow, /\n/);
+
+  const zwjChat = { name: '👨‍👩‍👧‍👦'.repeat(20), created_at: '2026-06-01T00:00:00Z' };
+  const zwjPlan = planBatchChatPaths(zwjChat, { project_name: '' }, new Set(), { datePrefix: false });
+  assert.ok(!zwjPlan.mdPath.endsWith('\u200d.md'), 'ZWJ grapheme cluster must not split mid-emoji');
+});
+
+test('buildSingleChatZip deduplicates root markdown vs artifact path collisions', async () => {
+  const chat = {
+    name: 'Readme',
+    current_leaf_message_uuid: 'm1',
+    chat_messages: [{
+      uuid: 'm1',
+      parent_message_uuid: 'root',
+      sender: 'assistant',
+      content: [{ type: 'tool_use', id: 'f1', name: 'create_file', input: { path: 'Readme.md', file_text: 'artifact' } }],
+    }],
+  };
+  const { fileCount } = await buildSingleChatZip(chat, '', 'Readme', { ...DEFAULTS, creationsDir: '.' });
+  assert.equal(fileCount, 2);
 });

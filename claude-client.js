@@ -33,9 +33,12 @@ export async function requestClaudeHostPermission() {
 /** Find a non-discarded open claude.ai tab (preferring `preferredTabId` and active). */
 export async function findClaudeTab(preferredTabId = null) {
   const ext = getExt();
-  if (preferredTabId != null) {
+  const parsedId = typeof preferredTabId === 'number'
+    ? preferredTabId
+    : (typeof preferredTabId === 'string' && preferredTabId.trim() ? Number(preferredTabId) : NaN);
+  if (Number.isInteger(parsedId) && parsedId >= 0) {
     try {
-      const tab = await ext.tabs.get(Number(preferredTabId));
+      const tab = await ext.tabs.get(parsedId);
       if (tab?.url?.startsWith('https://claude.ai/') && !tab.discarded) return tab;
     } catch {
       // Tab may have been closed; fall back to querying open claude.ai tabs.
@@ -109,7 +112,7 @@ async function pageFetchCatalog(requestedOrgId) {
       }
 
       const retryHeader = Number(res.headers.get('retry-after'));
-      const retryAfter = Number.isFinite(retryHeader) ? retryHeader : 0;
+      const retryAfter = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 0;
       if ((res.status === 429 || res.status >= 500) && attempt < 2) {
         const waitMs = retryAfter > 0 ? Math.min(retryAfter * 1000, 15_000) : 1000 * (attempt + 1);
         await sleep(waitMs);
@@ -187,12 +190,12 @@ async function pageFetchCatalog(requestedOrgId) {
           }
         }
         if (added === 0 || batch.length === 0) {
-          if (page > 0 && batch.length >= pageLimit) truncated = true;
+          if (page > 0 && batch.length > 0) truncated = true;
           break;
         }
         if (batch.length < pageLimit) {
-          // If the server caps paginated responses below page 1's length (e.g. 50 vs 100), adapt and continue.
-          if (page === 0 && batch.length >= 20 && added === batch.length) {
+          // If the server caps paginated responses below page 1's length (even with partial overlap or cap < 20), adapt and continue.
+          if (page === 0 && batch.length >= 10 && added > 0) {
             pageLimit = batch.length;
             continue;
           }
@@ -255,9 +258,10 @@ async function pageFetchConversation({ orgId, chatId, shareId }) {
       }
 
       if (res.status === 429 || res.status >= 500) {
-        const retrySec = Number(res.headers.get('retry-after'));
-        if (attempt === 2) throw fail('http', res.status, Number.isFinite(retrySec) ? retrySec : 0);
-        const waitMs = Number.isFinite(retrySec) && retrySec > 0 ? Math.min(retrySec * 1000, 15_000) : 1200 * (attempt + 1);
+        const retryHeader = Number(res.headers.get('retry-after'));
+        const retrySec = Number.isFinite(retryHeader) && retryHeader > 0 ? retryHeader : 0;
+        if (attempt === 2) throw fail('http', res.status, retrySec);
+        const waitMs = retrySec > 0 ? Math.min(retrySec * 1000, 15_000) : 1200 * (attempt + 1);
         await sleep(waitMs);
         continue;
       }
@@ -275,6 +279,7 @@ async function pageFetchConversation({ orgId, chatId, shareId }) {
     }
 
     const tried = new Set();
+    let lastErrorStatus = 404;
     const tryOrg = async (candidate) => {
       if (!/^[0-9a-f-]{36}$/i.test(candidate) || tried.has(candidate)) return null;
       tried.add(candidate);
@@ -283,7 +288,10 @@ async function pageFetchConversation({ orgId, chatId, shareId }) {
         if (!Array.isArray(chat?.chat_messages)) throw fail('unexpected');
         return chat;
       } catch (e) {
-        if (e?.status === 403 || e?.status === 404) return null;
+        if (e?.status === 403 || e?.status === 404) {
+          lastErrorStatus = e.status;
+          return null;
+        }
         throw e;
       }
     };
@@ -310,7 +318,7 @@ async function pageFetchConversation({ orgId, chatId, shareId }) {
         }
       }
     }
-    if (!chat) return fail('http', 404);
+    if (!chat) return fail('http', lastErrorStatus);
     return { ok: true, chat, url: `https://claude.ai/chat/${chatId}`, orgId: resolvedOrg };
   } catch (err) {
     return err?.ok === false ? err : fail('unexpected');
